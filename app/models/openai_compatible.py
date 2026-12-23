@@ -35,6 +35,8 @@ class FallbackEndpoint:
     base_url: str
     api_key: str
     model: str
+    input_usd_per_million: Decimal | float | str | None = None
+    output_usd_per_million: Decimal | float | str | None = None
 
 
 class OpenAICompatibleModel(LanguageModel):
@@ -69,7 +71,21 @@ class OpenAICompatibleModel(LanguageModel):
         self._model = model.strip() or DEFAULT_OPENAI_COMPATIBLE_MODEL
         self._api_key = resolved_key
 
-        self._fallbacks: list[tuple[str, str, str]] = []
+        self._max_tokens = max_tokens
+        self._input_per_token = self._parse_rate(
+            input_usd_per_million
+            if input_usd_per_million is not None
+            else os.getenv("OPENAI_INPUT_USD_PER_M"),
+            DEFAULT_INPUT_USD_PER_MILLION,
+        ) / _ONE_MILLION
+        self._output_per_token = self._parse_rate(
+            output_usd_per_million
+            if output_usd_per_million is not None
+            else os.getenv("OPENAI_OUTPUT_USD_PER_M"),
+            DEFAULT_OUTPUT_USD_PER_MILLION,
+        ) / _ONE_MILLION
+
+        self._fallbacks: list[tuple[str, str, str, Decimal, Decimal]] = []
 
         fb_key = (
             fallback_api_key.strip()
@@ -92,6 +108,16 @@ class OpenAICompatibleModel(LanguageModel):
                     self._normalize_endpoint(fb_base),
                     fb_key,
                     fb_model or DEFAULT_FALLBACK_MODEL,
+                    self._parse_rate(
+                        os.getenv("FREEMODEL_INPUT_USD_PER_M"),
+                        DEFAULT_INPUT_USD_PER_MILLION,
+                    )
+                    / _ONE_MILLION,
+                    self._parse_rate(
+                        os.getenv("FREEMODEL_OUTPUT_USD_PER_M"),
+                        DEFAULT_OUTPUT_USD_PER_MILLION,
+                    )
+                    / _ONE_MILLION,
                 )
             )
 
@@ -102,6 +128,16 @@ class OpenAICompatibleModel(LanguageModel):
                         self._normalize_endpoint(entry.base_url),
                         entry.api_key.strip(),
                         entry.model.strip() or DEFAULT_OPENAI_COMPATIBLE_MODEL,
+                        self._parse_rate(
+                            entry.input_usd_per_million,
+                            DEFAULT_INPUT_USD_PER_MILLION,
+                        )
+                        / _ONE_MILLION,
+                        self._parse_rate(
+                            entry.output_usd_per_million,
+                            DEFAULT_OUTPUT_USD_PER_MILLION,
+                        )
+                        / _ONE_MILLION,
                     )
                 )
 
@@ -115,22 +151,18 @@ class OpenAICompatibleModel(LanguageModel):
                         self._normalize_endpoint(nv_base),
                         nv_key,
                         nv_model or DEFAULT_NVIDIA_MODEL,
+                        self._parse_rate(
+                            os.getenv("NVIDIA_INPUT_USD_PER_M"),
+                            DEFAULT_INPUT_USD_PER_MILLION,
+                        )
+                        / _ONE_MILLION,
+                        self._parse_rate(
+                            os.getenv("NVIDIA_OUTPUT_USD_PER_M"),
+                            DEFAULT_OUTPUT_USD_PER_MILLION,
+                        )
+                        / _ONE_MILLION,
                     )
                 )
-
-        self._max_tokens = max_tokens
-        self._input_per_token = self._parse_rate(
-            input_usd_per_million
-            if input_usd_per_million is not None
-            else os.getenv("OPENAI_INPUT_USD_PER_M"),
-            DEFAULT_INPUT_USD_PER_MILLION,
-        ) / _ONE_MILLION
-        self._output_per_token = self._parse_rate(
-            output_usd_per_million
-            if output_usd_per_million is not None
-            else os.getenv("OPENAI_OUTPUT_USD_PER_M"),
-            DEFAULT_OUTPUT_USD_PER_MILLION,
-        ) / _ONE_MILLION
         resolved_timeout = (
             float(timeout_seconds)
             if timeout_seconds is not None
@@ -173,9 +205,16 @@ class OpenAICompatibleModel(LanguageModel):
             if request.max_output_tokens is not None
             else self._max_tokens
         )
+        # Reserve against the most expensive configured endpoint (primary or fallback).
+        max_input_rate = max(
+            [self._input_per_token, *(fb[3] for fb in self._fallbacks)]
+        )
+        max_output_rate = max(
+            [self._output_per_token, *(fb[4] for fb in self._fallbacks)]
+        )
         return CostBound(
-            input_usd=self._input_per_token * estimated_input_tokens,
-            usd_per_output_token=self._output_per_token,
+            input_usd=max_input_rate * estimated_input_tokens,
+            usd_per_output_token=max_output_rate,
             max_output_tokens=max_output,
         )
 
@@ -232,6 +271,8 @@ class OpenAICompatibleModel(LanguageModel):
         model_name: str,
         request: ModelRequest,
         messages: list[dict[str, str]],
+        input_per_token: Decimal | None = None,
+        output_per_token: Decimal | None = None,
     ) -> ModelResponse:
         request_messages = list(messages)
         if request.response_schema is not None:
@@ -328,11 +369,21 @@ class OpenAICompatibleModel(LanguageModel):
         if isinstance(raw_usage.get("completion_tokens"), int):
             usage["output_tokens"] = raw_usage["completion_tokens"]
 
+        in_rate = (
+            input_per_token
+            if input_per_token is not None
+            else self._input_per_token
+        )
+        out_rate = (
+            output_per_token
+            if output_per_token is not None
+            else self._output_per_token
+        )
         cost_usd: Decimal | None = None
         if "input_tokens" in usage and "output_tokens" in usage:
             cost_usd = (
-                self._input_per_token * usage["input_tokens"]
-                + self._output_per_token * usage["output_tokens"]
+                in_rate * usage["input_tokens"]
+                + out_rate * usage["output_tokens"]
             )
 
         return ModelResponse(
@@ -352,11 +403,17 @@ class OpenAICompatibleModel(LanguageModel):
         )
 
         candidates = [
-            (self._endpoint, self._api_key, self._model),
+            (
+                self._endpoint,
+                self._api_key,
+                self._model,
+                self._input_per_token,
+                self._output_per_token,
+            ),
             *self._fallbacks,
         ]
         last_exc: Exception | None = None
-        for endpoint, key, model_name in candidates:
+        for endpoint, key, model_name, in_rate, out_rate in candidates:
             started = time.perf_counter()
             logger.info("Calling %s (model=%s)", endpoint, model_name)
             try:
@@ -366,6 +423,8 @@ class OpenAICompatibleModel(LanguageModel):
                     model_name,
                     request,
                     messages,
+                    input_per_token=in_rate,
+                    output_per_token=out_rate,
                 )
                 logger.info(
                     "Model %s responded in %.2fs",

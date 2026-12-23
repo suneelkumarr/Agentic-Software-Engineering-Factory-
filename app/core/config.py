@@ -4,7 +4,17 @@ from pathlib import Path
 
 
 def load_env_file(env_path: str | Path | None = None) -> dict[str, str]:
-    """Load key=value pairs from a .env file into os.environ (setdefault)."""
+    """Load simple KEY=VALUE entries from a .env file into os.environ.
+
+    Uses ``os.environ.setdefault`` so explicit process environment variables
+    always take precedence.
+
+    Supported format (intentionally minimal, no external dependencies):
+    - Blank lines and lines starting with ``#`` are ignored.
+    - Single-line ``KEY=VALUE`` pairs (optional surrounding ``'`` or ``"``).
+    - Inline ``#`` comments, escaped quotes, and multiline values are not
+      supported.
+    """
     target = (
         Path(env_path)
         if env_path is not None
@@ -31,8 +41,25 @@ def load_env_file(env_path: str | Path | None = None) -> dict[str, str]:
 @dataclass(frozen=True)
 class Settings:
     app_name: str = "Agentic Software Engineering Factory"
-    environment: str = os.getenv("APP_ENV", "development")
-    debug: bool = os.getenv("DEBUG", "true").lower() == "true"
+    environment: str = "development"
+    debug: bool = True
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        return cls(
+            environment=os.getenv("APP_ENV", "development"),
+            debug=os.getenv("DEBUG", "true").lower() == "true",
+        )
 
 
-settings = Settings()
+def get_settings(
+    load_env: bool = False,
+    env_path: str | Path | None = None,
+) -> Settings:
+    """Build Settings from the environment, optionally loading .env first."""
+    if load_env:
+        load_env_file(env_path)
+    return Settings.from_env()
+
+
+settings = Settings.from_env()

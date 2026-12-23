@@ -1,3 +1,6 @@
+from decimal import Decimal
+import logging
+
 import pytest
 
 from app.models.nvidia_systemone import NvidiaSystemOneClient
@@ -14,6 +17,8 @@ from app.models import (
     ModelUnavailableError,
     OpenAICompatibleModel,
     create_model_from_env,
+    create_safety_evaluator_from_env,
+    create_verification_model_from_env,
 )
 
 
@@ -238,3 +243,68 @@ def test_nvidia_systemone_client_sends_expected_payload():
     assert captured["url"] == "https://integrate.api.nvidia.com/v1/systemone"
     assert captured["auth"] == "Bearer nvapi-key"
     assert captured["payload"]["model"] == "nvidia/nemotron-3.5-decision-8b"
+
+
+def test_fallback_uses_conservative_cost_bound_and_per_endpoint_pricing():
+    model = OpenAICompatibleModel(
+        api_key="primary-key",
+        input_usd_per_million="0.50",
+        output_usd_per_million="1.00",
+        fallback_api_key="",
+        fallbacks=(
+            FallbackEndpoint(
+                base_url="https://freemodel.in/v1",
+                api_key="fm-key",
+                model="expensive-fallback",
+                input_usd_per_million="4.00",
+                output_usd_per_million="8.00",
+            ),
+        ),
+        transport=lambda url, *_: (
+            (_ for _ in ()).throw(ModelUnavailableError("down"))
+            if "api.hcnsec.cn" in url
+            else {
+                "model": "expensive-fallback",
+                "choices": [{"finish_reason": "stop", "message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 1000, "completion_tokens": 500},
+            }
+        ),
+    )
+
+    bound = model.cost_bound(
+        ModelRequest(system="s", messages=(ModelMessage("user", "u"),))
+    )
+    assert bound.usd_per_output_token == Decimal("8.00") / Decimal(1_000_000)
+
+    resp = model.generate(
+        ModelRequest(system="s", messages=(ModelMessage("user", "u"),))
+    )
+    # 1000 * 4/1M + 500 * 8/1M = 0.004 + 0.004 = 0.008
+    assert resp.cost_usd == Decimal("0.008000")
+
+
+def test_verification_model_warns_when_sharing_writer_model(caplog):
+    with caplog.at_level(logging.WARNING):
+        model = create_verification_model_from_env(
+            env={
+                "MODEL_PROVIDER": "openai_compatible",
+                "MODEL_NAME": "shared-model",
+                "OPENAI_API_KEY": "test-key",
+            }
+        )
+    assert isinstance(model, OpenAICompatibleModel)
+    assert "shares writer model" in caplog.text
+
+
+def test_create_safety_evaluator_from_env():
+    assert create_safety_evaluator_from_env(env={}) is None
+    evaluator = create_safety_evaluator_from_env(
+        env={"NVIDIA_API_KEY": "nvapi-key"}
+    )
+    assert isinstance(evaluator, NvidiaSystemOneClient)
+    assert (
+        create_safety_evaluator_from_env(
+            env={"NVIDIA_API_KEY": "nvapi-key", "ENABLE_NVIDIA_SYSTEMONE": "false"}
+        )
+        is None
+    )

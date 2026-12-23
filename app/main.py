@@ -10,13 +10,14 @@ from app.agents.registry import AgentRegistry
 from app.agents.requirements import RequirementsAgent
 from app.agents.reviewer import ReviewerAgent, SecurityAgent
 from app.agents.tester import TesterAgent
-from app.core.config import load_env_file, settings
+from app.core.config import get_settings
 from app.models import (
     BudgetedModel,
     LanguageModel,
     ModelBudget,
     create_budget_from_env,
     create_model_from_env,
+    create_safety_evaluator_from_env,
     create_verification_model_from_env,
 )
 from app.orchestrator.delivery import VerifiedDelivery
@@ -72,7 +73,10 @@ def create_application(
         registry=registry,
         repository=SQLiteExecutionRepository(str(database_path)),
         workspace_manager=LocalWorkspaceManager(workspace_root),
-        delivery=VerifiedDelivery(registry),
+        delivery=VerifiedDelivery(
+            registry,
+            safety_evaluator=create_safety_evaluator_from_env(),
+        ),
         budget=budget,
     )
 
@@ -109,8 +113,8 @@ def main():
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
-    load_env_file()
-    print(f"\n{settings.app_name}")
+    current_settings = get_settings(load_env=True)
+    print(f"\n{current_settings.app_name}")
     print("=" * 50)
 
     pipeline = create_application()

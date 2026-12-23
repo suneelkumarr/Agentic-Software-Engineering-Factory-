@@ -1,9 +1,15 @@
+import logging
 import os
 from typing import Mapping
 
 from app.models.base import LanguageModel
 from app.models.claude import DEFAULT_CLAUDE_MODEL, ClaudeModel
 from app.models.errors import ModelConfigurationError
+from app.models.nvidia_systemone import (
+    DEFAULT_SYSTEMONE_MODEL,
+    DEFAULT_SYSTEMONE_URL,
+    NvidiaSystemOneClient,
+)
 from app.models.openai_compatible import (
     DEFAULT_FALLBACK_BASE_URL,
     DEFAULT_FALLBACK_MODEL,
@@ -14,6 +20,8 @@ from app.models.openai_compatible import (
     FallbackEndpoint,
     OpenAICompatibleModel,
 )
+
+logger = logging.getLogger(__name__)
 
 # The first one that did not write the code checks it. Both are of the same
 # class, so that checking is not the weaker half.
@@ -46,6 +54,14 @@ def create_model_from_env(
                         base_url=fb_base,
                         api_key=fb_key,
                         model=fb_model or DEFAULT_OPENAI_COMPATIBLE_MODEL,
+                        input_usd_per_million=env.get(
+                            f"{prefix}_INPUT_USD_PER_M", ""
+                        ).strip()
+                        or None,
+                        output_usd_per_million=env.get(
+                            f"{prefix}_OUTPUT_USD_PER_M", ""
+                        ).strip()
+                        or None,
                     )
                 )
 
@@ -101,10 +117,36 @@ def create_verification_model_from_env(
     if not name:
         if provider in {"openai", "openai_compatible", "hcnsec"}:
             name = env.get("MODEL_NAME", "").strip() or DEFAULT_OPENAI_COMPATIBLE_MODEL
+            logger.warning(
+                "VERIFICATION_MODEL_NAME is unset; verification shares writer model '%s'",
+                name,
+            )
         else:
             writer = _writer_name(env)
             name = next(m for m in CHECKING_CLAUDE_MODELS if m != writer)
     return create_model_from_env({**env, "MODEL_NAME": name})
+
+
+def create_safety_evaluator_from_env(
+    env: Mapping[str, str] | None = None,
+) -> NvidiaSystemOneClient | None:
+    """Build NvidiaSystemOneClient when NVIDIA_API_KEY is configured."""
+    env = os.environ if env is None else env
+    enabled = env.get("ENABLE_NVIDIA_SYSTEMONE", "true").strip().lower()
+    if enabled in {"0", "false", "no", "off"}:
+        return None
+
+    api_key = env.get("NVIDIA_API_KEY", "").strip()
+    if not api_key:
+        return None
+
+    return NvidiaSystemOneClient(
+        api_key=api_key,
+        model=env.get("NVIDIA_SYSTEMONE_MODEL", "").strip()
+        or DEFAULT_SYSTEMONE_MODEL,
+        endpoint=env.get("NVIDIA_SYSTEMONE_URL", "").strip()
+        or DEFAULT_SYSTEMONE_URL,
+    )
 
 
 def _writer_name(env: Mapping[str, str]) -> str:

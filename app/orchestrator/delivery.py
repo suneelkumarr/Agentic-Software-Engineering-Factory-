@@ -2,6 +2,7 @@
 
 import hashlib
 import itertools
+import logging
 from dataclasses import replace
 from typing import Any
 
@@ -9,6 +10,8 @@ from app.agents.base import BaseAgent
 from app.agents.errors import AgentNotFoundError, AgentUnavailableError
 from app.agents.registry import AgentRegistry
 from app.artifacts.manifest import ArtifactManifest
+from app.models.errors import ModelError
+from app.models.nvidia_systemone import NvidiaSystemOneClient
 from app.sandbox import SandboxUnavailableError
 from app.schemas.task import (
     AgentContext,
@@ -34,6 +37,7 @@ _TESTER = "acceptance_testing"
 _REVIEWER = "code_review"
 _SECURITY = "security_review"
 _ROLES = (_REQUIREMENTS, _TESTER, _REVIEWER, _SECURITY)
+logger = logging.getLogger(__name__)
 
 
 class _Stopped(Exception):
@@ -64,6 +68,7 @@ class VerifiedDelivery:
         acceptance_runner: AcceptanceRunner | None = None,
         gate: QualityGate | None = None,
         max_rounds: int = 3,
+        safety_evaluator: NvidiaSystemOneClient | None = None,
     ):
         if max_rounds < 1:
             raise ValueError("max_rounds must be at least 1")
@@ -71,6 +76,7 @@ class VerifiedDelivery:
         self._acceptance_runner = acceptance_runner or AcceptanceRunner()
         self._gate = gate or QualityGate()
         self._max_rounds = max_rounds
+        self._safety_evaluator = safety_evaluator
 
     def run(
         self, agent: BaseAgent, task: TaskRequest, context: AgentContext
@@ -85,6 +91,43 @@ class VerifiedDelivery:
             self._acceptance_runner.check_available()
         except SandboxUnavailableError as exc:
             return AgentResult(TaskStatus.BLOCKED, error=str(exc))
+
+        safety_decision: dict[str, Any] | None = None
+        if self._safety_evaluator is not None:
+            try:
+                safety_decision = self._safety_evaluator.evaluate(
+                    state=f"Task: {task.description}\nAgent: {agent.name}",
+                    questions={
+                        "safe_to_run": {
+                            "type": "noul",
+                            "instructions": (
+                                "Is this software engineering task safe to "
+                                "execute inside an isolated sandbox without "
+                                "human approval?"
+                            ),
+                            "criteria": {
+                                "true": (
+                                    "Standard software engineering task "
+                                    "without destructive host actions."
+                                ),
+                                "false": (
+                                    "Requests destructive host actions, "
+                                    "credential theft, or malware."
+                                ),
+                            },
+                        }
+                    },
+                )
+            except ModelError as exc:
+                logger.warning("NVIDIA SystemOne safety check skipped: %s", exc)
+                safety_decision = {"error": str(exc)}
+            else:
+                if safety_decision.get("safe_to_run") is False:
+                    return AgentResult(
+                        TaskStatus.BLOCKED,
+                        {"safety_check": safety_decision},
+                        "Blocked by NVIDIA SystemOne safety check",
+                    )
 
         evidence: dict[str, Any] = {
             "passed": False,
