@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from dataclasses import replace
 
 from app.agents.errors import (
     AgentValidationError,
@@ -9,6 +10,7 @@ from app.schemas.task import (
     AgentContext,
     AgentResult,
     TaskRequest,
+    TaskStatus,
 )
 
 class BaseAgent(ABC):
@@ -90,8 +92,35 @@ class BaseAgent(ABC):
                     f"{self.name} returned invalid result"
                 )
 
-            return result
-
-        finally:
+        except BaseException as exc:
+            # Keep the original exception (and its type, which drives
+            # status and retry decisions); attach any cleanup failure.
             if initialized:
-                self.finalize(context)
+                try:
+                    self.finalize(context)
+                except Exception as cleanup_exc:
+                    exc.add_note(_describe_cleanup_error(cleanup_exc))
+            raise
+
+        try:
+            self.finalize(context)
+        except Exception as cleanup_exc:
+            if result.status not in {
+                TaskStatus.BLOCKED,
+                TaskStatus.FAILED,
+            }:
+                raise
+
+            return replace(
+                result,
+                error=(
+                    f"{result.error}\n"
+                    f"{_describe_cleanup_error(cleanup_exc)}"
+                ),
+            )
+
+        return result
+
+
+def _describe_cleanup_error(exc: Exception) -> str:
+    return f"Cleanup also failed: {type(exc).__name__}: {exc}"

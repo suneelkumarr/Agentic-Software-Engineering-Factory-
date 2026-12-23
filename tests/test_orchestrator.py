@@ -1,11 +1,14 @@
+import pytest
+
 from app.agents.developer import DeveloperAgent
+from app.agents.errors import AgentValidationError
 from app.agents.registry import AgentRegistry
 from app.orchestrator.engine import Orchestrator
 from app.repositories import (
     InMemoryExecutionRepository,
     SQLiteExecutionRepository,
 )
-from app.schemas.task import TaskRequest, TaskStatus
+from app.schemas.task import AgentResult, TaskRequest, TaskStatus
 from tests.support import CompletingAgent
 
 def create_orchestrator():
@@ -176,3 +179,87 @@ def test_orchestrator_persists_blocked_and_failed_in_sqlite(tmp_path):
     assert failed_record.status == TaskStatus.FAILED
     assert failed_record.error_type == "RuntimeError"
     assert failed_record.completed_at is not None
+
+
+@pytest.mark.parametrize(
+    ("original", "expected_status"),
+    [
+        (TimeoutError("Agent timed out"), TaskStatus.FAILED),
+        (AgentValidationError("Agent rejected task"), TaskStatus.BLOCKED),
+    ],
+)
+def test_cleanup_failure_keeps_original_exception(
+    tmp_path, original, expected_status
+):
+
+    class BrokenAgent(DeveloperAgent):
+
+        def execute(self, task, context):
+            raise original
+
+        def finalize(self, context):
+            raise RuntimeError("Cleanup broke")
+
+    registry = AgentRegistry()
+    registry.register(BrokenAgent())
+    repository = SQLiteExecutionRepository(tmp_path / "orchestrator.db")
+
+    result = Orchestrator(registry, repository=repository).execute(
+        TaskRequest("Test cleanup failure", "developer")
+    )
+
+    stored = repository.get(result.execution_id)
+    assert stored.status == expected_status
+    assert stored.error_type == type(original).__name__
+    assert stored.error == (
+        f"{original}\nCleanup also failed: RuntimeError: Cleanup broke"
+    )
+    assert stored.state_history[-1]["reason"] == stored.error
+
+
+@pytest.mark.parametrize("status", [TaskStatus.FAILED, TaskStatus.BLOCKED])
+def test_cleanup_failure_keeps_returned_failure(status):
+
+    class FailingAgent(DeveloperAgent):
+
+        def execute(self, task, context):
+            return AgentResult(
+                status=status,
+                output={"step": "build"},
+                error="Build failed",
+            )
+
+        def finalize(self, context):
+            raise RuntimeError("Cleanup broke")
+
+    registry = AgentRegistry()
+    registry.register(FailingAgent())
+
+    result = Orchestrator(registry).execute(
+        TaskRequest("Test cleanup failure", "developer")
+    )
+
+    assert result.status == status
+    assert result.output == {"step": "build"}
+    assert result.error == (
+        "Build failed\nCleanup also failed: RuntimeError: Cleanup broke"
+    )
+
+
+def test_cleanup_failure_after_success_is_recorded():
+
+    class BrokenCleanupAgent(CompletingAgent):
+
+        def finalize(self, context):
+            raise RuntimeError("Cleanup broke")
+
+    registry = AgentRegistry()
+    registry.register(BrokenCleanupAgent())
+
+    result = Orchestrator(registry).execute(
+        TaskRequest("Test cleanup failure", "developer")
+    )
+
+    assert result.status == TaskStatus.FAILED
+    assert result.error_type == "RuntimeError"
+    assert result.error == "Cleanup broke"
