@@ -1,6 +1,10 @@
 from app.agents.developer import DeveloperAgent
 from app.agents.registry import AgentRegistry
 from app.orchestrator.engine import Orchestrator
+from app.repositories import (
+    InMemoryExecutionRepository,
+    SQLiteExecutionRepository,
+)
 from app.schemas.task import TaskRequest, TaskStatus
 
 def create_orchestrator():
@@ -120,3 +124,54 @@ def test_failed_agent_has_running_to_failed_history():
 
     assert result.state_history[1]["from_status"] == "RUNNING"
     assert result.state_history[1]["to_status"] == "FAILED"
+
+
+def test_orchestrator_persists_execution_in_memory():
+
+    registry = AgentRegistry()
+    registry.register(DeveloperAgent())
+    repository = InMemoryExecutionRepository()
+
+    orchestrator = Orchestrator(registry, repository=repository)
+
+    task = TaskRequest("Persist task", "developer")
+    result = orchestrator.execute(task)
+
+    stored = repository.get(result.execution_id)
+    assert stored is not None
+    assert stored.status == TaskStatus.DONE
+    assert stored.completed_at is not None
+    assert stored.execution_id == result.execution_id
+    assert len(stored.state_history) == 2
+
+
+def test_orchestrator_persists_blocked_and_failed_in_sqlite(tmp_path):
+
+    class BrokenAgent(DeveloperAgent):
+
+        def execute(self, task, context):
+            raise RuntimeError("DB failure test")
+
+    registry = AgentRegistry()
+    registry.register(BrokenAgent())
+    repository = SQLiteExecutionRepository(tmp_path / "orchestrator.db")
+
+    orchestrator = Orchestrator(registry, repository=repository)
+
+    blocked_task = TaskRequest("Missing agent", "security")
+    blocked_result = orchestrator.execute(blocked_task)
+
+    failed_task = TaskRequest("Broken agent", "developer")
+    failed_result = orchestrator.execute(failed_task)
+
+    blocked_record = repository.get(blocked_result.execution_id)
+    assert blocked_record is not None
+    assert blocked_record.status == TaskStatus.BLOCKED
+    assert blocked_record.error_type == "AgentNotFoundError"
+    assert blocked_record.completed_at is not None
+
+    failed_record = repository.get(failed_result.execution_id)
+    assert failed_record is not None
+    assert failed_record.status == TaskStatus.FAILED
+    assert failed_record.error_type == "RuntimeError"
+    assert failed_record.completed_at is not None

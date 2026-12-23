@@ -3,13 +3,21 @@ from app.agents.registry import AgentRegistry
 from app.core.config import settings
 from app.orchestrator.engine import Orchestrator
 from app.schemas.task import TaskRequest
+from app.repositories.sqlite import SQLiteExecutionRepository
 
 def create_application() -> Orchestrator:
 
     registry = AgentRegistry()
     registry.register(DeveloperAgent())
 
-    return Orchestrator(registry)
+    repository = SQLiteExecutionRepository(
+        "data/executions.db"
+    )
+
+    return Orchestrator(
+        registry=registry,
+        repository=repository,
+    )
 
 def main():
 
@@ -45,6 +53,10 @@ def main():
     print(f"Error: {result.error}")
     print(f"Error Type: {result.error_type}")
     print(f"Duration: {result.duration_seconds}")
+    print("\nPersisted execution")
+    print(
+        orchestrator.get_execution(result.execution_id)
+    )
 
 if __name__ == "__main__":
     main()

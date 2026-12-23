@@ -4,6 +4,8 @@ from app.agents.errors import (
     AgentValidationError,
 )
 from app.agents.registry import AgentRegistry
+from app.repositories.base import ExecutionRepository
+from app.repositories.in_memory import InMemoryExecutionRepository
 from app.schemas.task import (
     AgentContext,
     ExecutionRecord,
@@ -15,26 +17,35 @@ from app.workflow.state_machine import WorkflowStateMachine
 
 class Orchestrator:
 
-    def __init__(self, registry: AgentRegistry):
+    def __init__(
+        self,
+        registry: AgentRegistry,
+        repository: ExecutionRepository | None = None,
+    ):
         self.registry = registry
+        self.repository = (
+            repository or InMemoryExecutionRepository()
+        )
 
     def execute(self, task: TaskRequest) -> ExecutionRecord:
 
         state_machine = WorkflowStateMachine()
-
-        record = ExecutionRecord(
-            task_id=task.task_id,
-            agent_name=task.agent_name,
-            status=state_machine.current_status,
-        )
 
         context = AgentContext(
             task_id=task.task_id,
             metadata=dict(task.metadata),
         )
 
-        record.execution_id = context.execution_id
-        record.correlation_id = context.correlation_id
+        record = ExecutionRecord(
+            task_id=task.task_id,
+            agent_name=task.agent_name,
+            status=state_machine.current_status,
+            execution_id=context.execution_id,
+            correlation_id=context.correlation_id,
+        )
+
+        # Persist initial PENDING state.
+        self.repository.create(record)
 
         def transition(
             next_status: TaskStatus,
@@ -52,24 +63,25 @@ class Orchestrator:
             if next_status == TaskStatus.RUNNING:
                 record.started_at = event.timestamp
 
+            self.repository.update(record)
+
         try:
-            # Resolve agent before marking execution as RUNNING.
             agent = self.registry.get(task.agent_name)
 
             transition(
                 TaskStatus.RUNNING,
-                reason="Agent resolved; execution started",
+                "Agent resolved; execution started",
             )
 
             result = agent.run(task, context)
 
-            transition(
-                result.status,
-                reason="Agent execution completed",
-            )
-
             record.output = result.output
             record.error = result.error
+
+            transition(
+                result.status,
+                "Agent execution completed",
+            )
 
         except (
             AgentNotFoundError,
@@ -77,25 +89,32 @@ class Orchestrator:
             AgentValidationError,
         ) as exc:
 
-            transition(
-                TaskStatus.BLOCKED,
-                reason=str(exc),
-            )
-
             record.error = str(exc)
             record.error_type = type(exc).__name__
+
+            transition(
+                TaskStatus.BLOCKED,
+                str(exc),
+            )
 
         except Exception as exc:
 
-            transition(
-                TaskStatus.FAILED,
-                reason=str(exc),
-            )
-
             record.error = str(exc)
             record.error_type = type(exc).__name__
 
+            transition(
+                TaskStatus.FAILED,
+                str(exc),
+            )
+
         finally:
             record.completed_at = utc_now()
+            self.repository.update(record)
 
         return record
+
+    def get_execution(
+        self,
+        execution_id: str,
+    ) -> ExecutionRecord | None:
+        return self.repository.get(execution_id)
