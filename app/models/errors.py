@@ -15,4 +15,13 @@ class ModelRefusedError(ModelError):
 
 
 class ModelOutputError(ModelError):
-    """The model answered, but the answer is incomplete or unusable."""
+    """The model answered, but the answer is incomplete or unusable.
+
+    The same request would likely fail the same way, so callers should tell the
+    model what was wrong instead of repeating it. The message is written to be
+    passed on. An answer interrupted by the provider is a ModelUnavailableError.
+    """
+
+
+class ModelOutputTruncatedError(ModelOutputError):
+    """The answer hit a length limit, so a shorter one may succeed."""

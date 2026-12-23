@@ -5,11 +5,18 @@ from app.models.errors import (
     ModelConfigurationError,
     ModelError,
     ModelOutputError,
+    ModelOutputTruncatedError,
     ModelRefusedError,
     ModelUnavailableError,
 )
 
 DEFAULT_CLAUDE_MODEL = "claude-opus-5-6"
+
+# An error in the middle of a streamed answer still has HTTP status 200, so
+# only its type shows that it is temporary.
+TEMPORARY_ERROR_TYPES = frozenset(
+    {"api_error", "overloaded_error", "rate_limit_error", "timeout_error"}
+)
 
 
 class ClaudeModel(LanguageModel):
@@ -80,7 +87,7 @@ class ClaudeModel(LanguageModel):
         except (sdk.RateLimitError, sdk.APIConnectionError) as exc:
             raise ModelUnavailableError(f"Claude is unavailable: {exc}") from exc
         except sdk.APIStatusError as exc:
-            if exc.status_code >= 500:
+            if exc.status_code >= 500 or exc.type in TEMPORARY_ERROR_TYPES:
                 raise ModelUnavailableError(
                     f"Claude is unavailable: {exc}"
                 ) from exc
@@ -97,14 +104,25 @@ class ClaudeModel(LanguageModel):
 
         if message.stop_reason == "refusal":
             raise ModelRefusedError("Claude declined the request")
+        if message.stop_reason is None:
+            raise ModelUnavailableError("Claude's answer was interrupted")
+        if message.stop_reason in ("max_tokens", "model_context_window_exceeded"):
+            raise ModelOutputTruncatedError(
+                "The answer was cut off at the length limit "
+                f"({message.stop_reason})"
+            )
+        if message.stop_reason == "schema_enforcement_failed":
+            raise ModelOutputError(
+                "The answer did not match the required JSON schema"
+            )
         if message.stop_reason != "end_turn":
             raise ModelOutputError(
-                f"Claude stopped early: {message.stop_reason}"
+                f"The answer stopped early ({message.stop_reason})"
             )
 
         texts = [block.text for block in message.content if block.type == "text"]
         if not texts:
-            raise ModelOutputError("Claude returned no text")
+            raise ModelOutputError("The answer contained no text")
 
         usage = message.usage
         return ModelResponse(

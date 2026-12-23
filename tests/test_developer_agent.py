@@ -8,6 +8,7 @@ from app.models import (
     FakeModel,
     ModelConfigurationError,
     ModelOutputError,
+    ModelOutputTruncatedError,
     ModelRefusedError,
     ModelUnavailableError,
 )
@@ -178,11 +179,67 @@ def test_malformed_response_is_sent_back(tmp_path, text):
     assert "rejected" in model.requests[1].messages[-1].content
 
 
-def test_unusable_answer_is_asked_again(tmp_path):
-    record, model, _ = run(tmp_path, [ModelOutputError("cut off"), reply(GOOD)])
+@pytest.mark.parametrize(
+    "error, asks_for_less",
+    [
+        (ModelOutputError("no text"), False),
+        (ModelOutputTruncatedError("cut off"), True),
+    ],
+)
+def test_unusable_answer_is_sent_back_with_the_reason(
+    tmp_path, error, asks_for_less
+):
+    record, model, _ = run(tmp_path, [error, reply(GOOD)])
 
     assert record.status == TaskStatus.DONE
-    assert model.requests[0] == model.requests[1]
+    first, second = model.requests
+    assert second.messages[: len(first.messages)] == first.messages
+    assert [m.role for m in second.messages] == ["user", "assistant", "user"]
+    feedback = second.messages[-1].content
+    assert str(error) in feedback
+    assert ("shorter" in feedback) is asks_for_less
+
+
+def test_no_request_is_repeated_when_answers_stay_unusable(tmp_path):
+    record, model, _ = run(
+        tmp_path, lambda request: ModelOutputTruncatedError("cut off")
+    )
+
+    assert record.status == TaskStatus.FAILED
+    assert "cut off" in record.error
+    assert len(model.requests) == 3
+    assert len({request.messages for request in model.requests}) == 3
+
+
+def test_files_go_through_the_orchestrators_workspace_manager(tmp_path):
+    calls = []
+
+    class RecordingManager(LocalWorkspaceManager):
+        def write_file(self, execution_id, relative_path, content):
+            calls.append(("write", execution_id, relative_path))
+            return super().write_file(execution_id, relative_path, content)
+
+        def delete_file(self, execution_id, relative_path):
+            calls.append(("delete", execution_id, relative_path))
+            super().delete_file(execution_id, relative_path)
+
+    registry = AgentRegistry()
+    first = {**BROKEN, "old.py": "x = 1\n"}
+    registry.register(DeveloperAgent(FakeModel([reply(first), reply(GOOD)])))
+    record = Orchestrator(
+        registry, workspace_manager=RecordingManager(tmp_path / "ws")
+    ).execute(TaskRequest("Write an add function", "developer"))
+
+    assert record.status == TaskStatus.DONE
+    assert {execution_id for _, execution_id, _ in calls} == {record.execution_id}
+    assert [(kind, path) for kind, _, path in calls] == [
+        ("write", "calc.py"),
+        ("write", "test_calc.py"),
+        ("write", "old.py"),
+        ("delete", "old.py"),
+        ("write", "calc.py"),
+        ("write", "test_calc.py"),
+    ]
 
 
 @pytest.mark.parametrize(

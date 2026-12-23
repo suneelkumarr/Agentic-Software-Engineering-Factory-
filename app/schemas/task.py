@@ -5,6 +5,8 @@ from typing import Any
 from uuid import uuid4
 from pathlib import Path
 
+from app.workspaces.base import WorkspaceManager
+
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -24,6 +26,8 @@ class AgentContext:
     metadata: dict[str, Any] = field(default_factory=dict)
     started_at: datetime = field(default_factory=utc_now)
     workspace_path: Path | None = None
+    # Manages workspace_path, under this execution_id.
+    workspace_manager: WorkspaceManager | None = None
 
 @dataclass
 class TaskRequest:

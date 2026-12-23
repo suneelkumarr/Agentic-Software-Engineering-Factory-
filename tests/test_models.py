@@ -12,6 +12,7 @@ from app.models import (
     ModelError,
     ModelMessage,
     ModelOutputError,
+    ModelOutputTruncatedError,
     ModelRefusedError,
     ModelRequest,
     ModelUnavailableError,
@@ -115,13 +116,27 @@ def test_claude_sends_the_request_and_reads_the_answer():
     "stop_reason, error",
     [
         ("refusal", ModelRefusedError),
-        ("max_tokens", ModelOutputError),
+        ("max_tokens", ModelOutputTruncatedError),
+        ("model_context_window_exceeded", ModelOutputTruncatedError),
         ("schema_enforcement_failed", ModelOutputError),
     ],
 )
 def test_claude_rejects_incomplete_answers(stop_reason, error):
-    with pytest.raises(error):
+    with pytest.raises(ModelError) as caught:
         claude(answer(stop_reason=stop_reason)).generate(REQUEST)
+    assert type(caught.value) is error
+
+
+def test_claude_reports_an_interrupted_answer_as_unavailable():
+    body = stream_body().split("event: message_delta")[0]
+
+    def handler(request):
+        return httpx2.Response(
+            200, headers={"content-type": "text/event-stream"}, text=body
+        )
+
+    with pytest.raises(ModelUnavailableError, match="interrupted"):
+        claude(handler).generate(REQUEST)
 
 
 @pytest.mark.parametrize(
@@ -139,6 +154,31 @@ def test_claude_translates_http_errors(status, error):
         return httpx2.Response(
             status,
             json={"type": "error", "error": {"type": "x", "message": "no"}},
+        )
+
+    with pytest.raises(ModelError) as caught:
+        claude(handler).generate(REQUEST)
+    assert type(caught.value) is error
+
+
+@pytest.mark.parametrize(
+    "error_type, error",
+    [
+        ("overloaded_error", ModelUnavailableError),
+        ("rate_limit_error", ModelUnavailableError),
+        ("invalid_request_error", ModelError),
+    ],
+)
+def test_claude_translates_errors_in_the_middle_of_an_answer(error_type, error):
+    event = {"type": "error", "error": {"type": error_type, "message": "no"}}
+    body = (
+        stream_body().split("event: content_block_stop")[0]
+        + f"event: error\ndata: {json.dumps(event)}\n\n"
+    )
+
+    def handler(request):
+        return httpx2.Response(
+            200, headers={"content-type": "text/event-stream"}, text=body
         )
 
     with pytest.raises(ModelError) as caught:

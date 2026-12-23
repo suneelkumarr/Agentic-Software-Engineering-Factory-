@@ -409,6 +409,10 @@ order, which differs from the original plan for Days 5 to 7.
 
 `DeveloperAgent` asks a model for files, writes them to the workspace and
 runs their tests. Failures go back to the model, for at most 3 attempts.
+An unusable answer, such as one cut off at the length limit, goes back with
+the reason too, so the same request is never repeated within an execution.
+An answer the provider interrupted counts as an outage. The agent writes
+through the workspace manager that the orchestrator puts in `AgentContext`.
 
 -   `DONE`: the generated tests ran and passed.
 -   `BLOCKED`: no model, workspace or valid credentials.
@@ -443,7 +447,7 @@ orchestrator error classification, execution and correlation IDs, and
 GitHub Actions CI. CI runs Python 3.12 only; 3.11 was also planned.
 
 `AgentContext` holds the task ID, execution ID, correlation ID,
-metadata, start timestamp and workspace path.
+metadata, start timestamp, workspace path and workspace manager.
 
 ## 15.1 Day 2 code caveats to resolve
 

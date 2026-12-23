@@ -210,6 +210,13 @@ class LocalWorkspaceManager(WorkspaceManager):
                 pass
             raise
 
+    def delete_file(
+        self,
+        execution_id: str,
+        relative_path: str | Path,
+    ) -> None:
+        self.resolve_path(execution_id, relative_path).unlink(missing_ok=True)
+
     def list_files(self, execution_id: str) -> list[str]:
         workspace = self.get_workspace(execution_id)
         files = [

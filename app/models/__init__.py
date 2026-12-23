@@ -9,6 +9,7 @@ from app.models.errors import (
     ModelConfigurationError,
     ModelError,
     ModelOutputError,
+    ModelOutputTruncatedError,
     ModelRefusedError,
     ModelUnavailableError,
 )
@@ -23,6 +24,7 @@ __all__ = [
     "ModelError",
     "ModelMessage",
     "ModelOutputError",
+    "ModelOutputTruncatedError",
     "ModelRefusedError",
     "ModelRequest",
     "ModelResponse",
