@@ -7,8 +7,6 @@ from app.schemas.task import TaskRequest
 def create_application() -> Orchestrator:
 
     registry = AgentRegistry()
-
-    # Register agents
     registry.register(DeveloperAgent())
 
     return Orchestrator(registry)
@@ -21,10 +19,7 @@ def main():
     orchestrator = create_application()
 
     task = TaskRequest(
-        description=(
-            "Create a REST API endpoint for processing refunds "
-            "with validation and unit tests."
-        ),
+        description="Create a refund REST API with unit tests",
         agent_name="developer",
         metadata={
             "priority": "high",
@@ -37,11 +32,14 @@ def main():
     print("\nExecution Result")
     print("-" * 50)
     print(f"Task ID: {result.task_id}")
+    print(f"Execution ID: {result.execution_id}")
+    print(f"Correlation ID: {result.correlation_id}")
     print(f"Agent: {result.agent_name}")
     print(f"Status: {result.status.value}")
     print(f"Output: {result.output}")
     print(f"Error: {result.error}")
-    print(f"Duration: {result.duration_seconds} seconds")
+    print(f"Error Type: {result.error_type}")
+    print(f"Duration: {result.duration_seconds}")
 
 if __name__ == "__main__":
     main()

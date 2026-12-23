@@ -14,50 +14,58 @@ def test_orchestrator_executes_task():
 
     orchestrator = create_orchestrator()
 
-    task = TaskRequest(
-        description="Build a refund API",
-        agent_name="developer",
-    )
-
+    task = TaskRequest("Build refund API", "developer")
     result = orchestrator.execute(task)
 
     assert result.status == TaskStatus.DONE
     assert result.started_at is not None
     assert result.completed_at is not None
+    assert result.execution_id is not None
+    assert result.correlation_id is not None
     assert result.error is None
 
 def test_orchestrator_blocks_unknown_agent():
 
     orchestrator = create_orchestrator()
 
-    task = TaskRequest(
-        description="Build a security scanner",
-        agent_name="security",
-    )
-
+    task = TaskRequest("Build scanner", "security")
     result = orchestrator.execute(task)
 
     assert result.status == TaskStatus.BLOCKED
-    assert result.error is not None
+    assert result.error_type == "AgentNotFoundError"
 
-def test_orchestrator_marks_agent_exception_as_failed():
+def test_internal_key_error_is_not_blocked():
 
     class BrokenAgent(DeveloperAgent):
 
-        def execute(self, task):
-            raise RuntimeError("Simulated agent failure")
+        def execute(self, task, context):
+            raise KeyError("Internal agent bug")
 
     registry = AgentRegistry()
     registry.register(BrokenAgent())
 
     orchestrator = Orchestrator(registry)
 
-    task = TaskRequest(
-        description="Test failure handling",
-        agent_name="developer",
-    )
-
+    task = TaskRequest("Test internal error", "developer")
     result = orchestrator.execute(task)
 
     assert result.status == TaskStatus.FAILED
-    assert "Simulated agent failure" in result.error
+    assert result.error_type == "KeyError"
+
+def test_orchestrator_records_agent_failure():
+
+    class BrokenAgent(DeveloperAgent):
+
+        def execute(self, task, context):
+            raise RuntimeError("Agent execution failed")
+
+    registry = AgentRegistry()
+    registry.register(BrokenAgent())
+
+    orchestrator = Orchestrator(registry)
+
+    task = TaskRequest("Test failure", "developer")
+    result = orchestrator.execute(task)
+
+    assert result.status == TaskStatus.FAILED
+    assert "Agent execution failed" in result.error

@@ -23,11 +23,31 @@ class TaskRequest:
     task_id: str = field(default_factory=lambda: str(uuid4()))
 
     def __post_init__(self):
+        if not isinstance(self.description, str):
+            raise TypeError("description must be a string")
+
         if not self.description.strip():
-            raise ValueError("Task description cannot be empty")
+            raise ValueError("description cannot be empty")
+
+        if not isinstance(self.agent_name, str):
+            raise TypeError("agent_name must be a string")
 
         if not self.agent_name.strip():
-            raise ValueError("Agent name cannot be empty")
+            raise ValueError("agent_name cannot be empty")
+
+        if not isinstance(self.metadata, dict):
+            raise TypeError("metadata must be a dictionary")
+
+        self.description = self.description.strip()
+        self.agent_name = self.agent_name.strip().lower()
+
+@dataclass
+class AgentContext:
+    task_id: str
+    execution_id: str = field(default_factory=lambda: str(uuid4()))
+    correlation_id: str = field(default_factory=lambda: str(uuid4()))
+    metadata: dict[str, Any] = field(default_factory=dict)
+    started_at: datetime = field(default_factory=utc_now)
 
 @dataclass
 class AgentResult:
@@ -35,20 +55,52 @@ class AgentResult:
     output: dict[str, Any] = field(default_factory=dict)
     error: str | None = None
 
+    def __post_init__(self):
+        if not isinstance(self.status, TaskStatus):
+            raise TypeError("status must be a TaskStatus")
+
+        terminal_states = {
+            TaskStatus.DONE,
+            TaskStatus.NO_OP,
+            TaskStatus.BLOCKED,
+            TaskStatus.FAILED,
+        }
+
+        if self.status not in terminal_states:
+            raise ValueError("Agent result must have a terminal status")
+
+        if not isinstance(self.output, dict):
+            raise TypeError("output must be a dictionary")
+
+        if self.status in {TaskStatus.BLOCKED, TaskStatus.FAILED}:
+            if not self.error:
+                raise ValueError(
+                    "BLOCKED and FAILED results require an error"
+                )
+
+        if self.status in {TaskStatus.DONE, TaskStatus.NO_OP}:
+            if self.error is not None:
+                raise ValueError(
+                    "Successful results cannot contain an error"
+                )
+
 @dataclass
 class ExecutionRecord:
     task_id: str
     agent_name: str
     status: TaskStatus
-    created_at: datetime
+    created_at: datetime = field(default_factory=utc_now)
     started_at: datetime | None = None
     completed_at: datetime | None = None
+    execution_id: str | None = None
+    correlation_id: str | None = None
     output: dict[str, Any] = field(default_factory=dict)
     error: str | None = None
+    error_type: str | None = None
 
     @property
     def duration_seconds(self) -> float | None:
-        if not self.started_at or not self.completed_at:
+        if self.started_at is None or self.completed_at is None:
             return None
 
         return (
