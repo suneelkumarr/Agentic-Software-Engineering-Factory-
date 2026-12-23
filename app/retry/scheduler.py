@@ -27,6 +27,10 @@ class RetryEntry:
         }
 
 
+class DuplicateRetryError(ValueError):
+    """Raised when a task already has a pending or claimed retry."""
+
+
 class RetryScheduler:
     """Thread-safe delayed retry scheduler with atomic claim semantics."""
 
@@ -68,6 +72,13 @@ class RetryScheduler:
             error_type=error_type,
         )
         with self._lock:
+            if task.task_id in self._claimed or any(
+                existing.task.task_id == task.task_id
+                for existing in self._entries
+            ):
+                raise DuplicateRetryError(
+                    f"Retry already scheduled for task: {task.task_id}"
+                )
             self._entries.append(entry)
         return entry
 

@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.retry import RetryPolicy, RetryScheduler
+from app.retry import DuplicateRetryError, RetryPolicy, RetryScheduler
 from app.schemas.task import TaskRequest, TaskStatus
 
 
@@ -104,3 +104,42 @@ def test_retry_scheduler_rejects_exhausted_or_permanent_failures():
             status=TaskStatus.BLOCKED,
             error_type="AgentNotFoundError",
         )
+
+
+def test_retry_scheduler_rejects_duplicate_pending_or_claimed_task():
+    policy = RetryPolicy(max_attempts=3)
+    scheduler = RetryScheduler(policy)
+    now = datetime(2026, 12, 23, 10, 0, 0, tzinfo=timezone.utc)
+    task = TaskRequest("Dup retry", "developer")
+
+    scheduler.schedule(
+        task,
+        attempt=1,
+        status=TaskStatus.FAILED,
+        error_type="RuntimeError",
+        now=now,
+    )
+
+    with pytest.raises(DuplicateRetryError):
+        scheduler.schedule(
+            task,
+            attempt=1,
+            status=TaskStatus.FAILED,
+            error_type="RuntimeError",
+            now=now,
+        )
+
+    # Also protected while claimed
+    claimed = scheduler.claim_ready(now=now + timedelta(seconds=5))
+    assert len(claimed) == 1
+
+    with pytest.raises(DuplicateRetryError):
+        scheduler.schedule(
+            task,
+            attempt=2,
+            status=TaskStatus.FAILED,
+            error_type="RuntimeError",
+            now=now + timedelta(seconds=5),
+        )
+
+    scheduler.confirm_promoted(task.task_id)

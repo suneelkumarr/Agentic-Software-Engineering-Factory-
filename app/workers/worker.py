@@ -28,7 +28,11 @@ class Worker:
         self.worker_id = worker_id
         self.queue = queue
         self.orchestrator = orchestrator
-        self.retry_policy = retry_policy or RetryPolicy()
+        self.retry_policy = (
+            retry_policy
+            or getattr(queue, "retry_policy", None)
+            or RetryPolicy()
+        )
         self.retry_scheduler = retry_scheduler or RetryScheduler(
             self.retry_policy
         )

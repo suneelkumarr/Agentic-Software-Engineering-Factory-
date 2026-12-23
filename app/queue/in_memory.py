@@ -10,6 +10,7 @@ from app.queue.errors import (
     QueueEmptyError,
     TaskNotFoundError,
 )
+from app.retry.policy import RetryPolicy
 from app.schemas.task import TaskRequest, utc_now
 
 
@@ -18,14 +19,30 @@ class InMemoryTaskQueue(TaskQueue):
     def __init__(
         self,
         dead_letter_queue: DeadLetterQueue | None = None,
-        max_attempts: int = 3,
+        max_attempts: int | None = None,
         visibility_timeout_seconds: float | None = 30.0,
         clock: Callable[[], datetime] = utc_now,
+        retry_policy: RetryPolicy | None = None,
     ):
-        if not isinstance(max_attempts, int) or isinstance(max_attempts, bool):
-            raise TypeError("max_attempts must be an integer")
-        if max_attempts < 1:
-            raise ValueError("max_attempts must be at least 1")
+        if retry_policy is not None and not isinstance(
+            retry_policy, RetryPolicy
+        ):
+            raise TypeError("retry_policy must be a RetryPolicy or None")
+
+        if max_attempts is not None:
+            if not isinstance(max_attempts, int) or isinstance(
+                max_attempts, bool
+            ):
+                raise TypeError("max_attempts must be an integer")
+            if max_attempts < 1:
+                raise ValueError("max_attempts must be at least 1")
+            if (
+                retry_policy is not None
+                and max_attempts != retry_policy.max_attempts
+            ):
+                raise ValueError(
+                    "max_attempts conflicts with retry_policy.max_attempts"
+                )
 
         if visibility_timeout_seconds is not None:
             if isinstance(visibility_timeout_seconds, bool) or not isinstance(
@@ -39,6 +56,9 @@ class InMemoryTaskQueue(TaskQueue):
                     "visibility_timeout_seconds must be greater than 0"
                 )
 
+        self.retry_policy = retry_policy or RetryPolicy(
+            max_attempts=max_attempts if max_attempts is not None else 3
+        )
         self._pending = deque()
         self._in_flight: dict[str, TaskRequest] = {}
         self._in_flight_since: dict[str, datetime] = {}
@@ -46,7 +66,7 @@ class InMemoryTaskQueue(TaskQueue):
         self._attempts: dict[str, int] = {}
         self._lock = Lock()
         self.dead_letter_queue = dead_letter_queue or DeadLetterQueue()
-        self.max_attempts = max_attempts
+        self.max_attempts = self.retry_policy.max_attempts
         self.visibility_timeout_seconds = visibility_timeout_seconds
         self._clock = clock
 

@@ -166,3 +166,23 @@ def test_visibility_timeout_recovers_in_flight_task():
     assert re_leased.task_id == task.task_id
     assert queue.get_attempts(task.task_id) == 2
     assert queue.in_flight_count == 1
+
+
+def test_queue_and_worker_share_retry_policy():
+    from app.agents.developer import DeveloperAgent
+    from app.agents.registry import AgentRegistry
+    from app.orchestrator.engine import Orchestrator
+    from app.retry import RetryPolicy
+    from app.workers import Worker
+
+    policy = RetryPolicy(max_attempts=5, base_delay_seconds=2.0)
+    queue = InMemoryTaskQueue(retry_policy=policy)
+    assert queue.max_attempts == 5
+
+    registry = AgentRegistry()
+    registry.register(DeveloperAgent())
+    worker = Worker("worker-001", queue=queue, orchestrator=Orchestrator(registry))
+    assert worker.retry_policy is policy
+
+    with pytest.raises(ValueError):
+        InMemoryTaskQueue(max_attempts=2, retry_policy=policy)
