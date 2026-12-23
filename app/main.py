@@ -10,7 +10,10 @@ from app.agents.requirements import RequirementsAgent
 from app.agents.reviewer import ReviewerAgent, SecurityAgent
 from app.agents.tester import TesterAgent
 from app.core.config import settings
-from app.models import create_model_from_env
+from app.models import (
+    create_model_from_env,
+    create_verification_model_from_env,
+)
 from app.orchestrator.delivery import VerifiedDelivery
 from app.orchestrator.engine import Orchestrator
 from app.pipeline import Pipeline
@@ -34,9 +37,7 @@ def create_application(
 ) -> Pipeline:
 
     if agents is None:
-        checking_model = create_model_from_env(
-            name_variables=("VERIFICATION_MODEL_NAME", "MODEL_NAME")
-        )
+        checking_model = create_verification_model_from_env()
         agents = [
             RequirementsAgent(checking_model),
             TesterAgent(checking_model),

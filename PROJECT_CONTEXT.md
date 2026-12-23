@@ -352,7 +352,7 @@ a candidate, not selected or implemented.
 
 # 14. Current repository and implementation
 
-The code covers Day 1 through Day 10 of the build. A task runs end to end
+The code covers Day 1 through Day 11 of the build. A task runs end to end
 through the queue, worker, orchestrator, agent and workspace, and its
 artifacts and execution record are saved.
 
@@ -398,6 +398,7 @@ order, which differs from the original plan for Days 5 to 7.
 -   Real developer agent: model interface, Claude adapter, verification.
 -   Day 9: secure execution runtime (section 14.4).
 -   Day 10: independent verification and quality gate (section 14.5).
+-   Day 11: verification trust hardening (section 14.5).
 
 ## 14.2 Runtime behavior
 
@@ -433,8 +434,9 @@ transport. No live call has been verified yet.
 ## 14.3 Known gaps
 
 1.  One model provider, without routing, budgets or cost limits.
-2.  The checking agents are models. They can miss defects, and by default
-    they use the same model as the developer agent. A wrong hidden case makes
+2.  The checking agents are models. They can miss defects, and a different
+    model than the developer agent's (the default) lowers that risk without
+    removing it. A wrong hidden case makes
     correct code fail, and nothing disputes it automatically.
 3.  The queue, pending retries and dead-letter queue are in memory and
     are lost when the process stops.
@@ -446,8 +448,8 @@ transport. No live call has been verified yet.
 9.  No API/UI, MCP Gateway, policy/approval engine or evaluation
     framework.
 
-10. Hostile code can guess easy acceptance results, such as `True` or the
-    name of an exception, and can behave well only while it is tested. The
+10. Hostile code sees the case it is running. It can guess easy results,
+    such as `True` or the name of an exception, and can behave well only while it is tested. The
     security review looks for the latter, without any guarantee.
 
 ## 14.4 Secure execution runtime (Day 9)
@@ -518,6 +520,24 @@ Decisions:
 -   Reviews run only after the acceptance cases pass, to avoid paying for the
     review of code that must change anyway.
 -   Roles are found by capability. An agent that writes code cannot fill one.
+
+Trust hardening (Day 11):
+
+-   **One sandbox per case.** At first all cases shared a container and a
+    file, so code could read the inputs of every hidden case and special-case
+    them. Now a sandbox holds one case, which the probe deletes from disk before
+    it imports the code. Nothing survives from one case to the next. Cases run
+    four at a time in Docker, and one at a time in the local backend, where
+    they could otherwise find each other.
+-   **An observation counts only if its process ended normally.**
+-   **Four roles, four agents.** Delivery is BLOCKED before any model call
+    when one agent would have to fill two roles.
+-   **Another model checks by default.** It is of the same class as the default
+    writer, so that checking is not the weaker half. The record compares the
+    models that really answered, because the provider can switch models after a
+    refusal.
+-   The developer agent is still told the inputs of cases that failed. Without
+    them it could not fix much. It never learns the expected results.
 
 # 15. Agent contract and lifecycle (Day 2)
 

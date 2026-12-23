@@ -25,10 +25,10 @@ export MODEL_PROVIDER=anthropic
 export ANTHROPIC_API_KEY=...   # your own key; never commit it
 ```
 
-`MODEL_NAME` is optional and defaults to `claude-opus-5-6`. Set
-`VERIFICATION_MODEL_NAME` to have the code checked by a different model than the
-one that writes it. The app reads these from the environment and does not load a
-`.env` file.
+`MODEL_NAME` is optional and defaults to `claude-opus-5-6`. The code is checked by
+another model than the one that wrote it, by default `claude-opus-5-5`, or
+`claude-opus-5-6` when that one writes the code. `VERIFICATION_MODEL_NAME` changes
+it. The app reads these from the environment and does not load a `.env` file.
 
 Build the image that generated tests run in. Without Docker or this image,
 developer tasks are `BLOCKED` before any model call is made.
@@ -93,7 +93,7 @@ Run the build command again after you pull a change to `app/sandbox/image`.
 | `SANDBOX_IMAGE` | Image to use, by default `software-factory-sandbox` |
 | `SANDBOX_REQUIRE_USERNS` | `1` refuses a Docker daemon without user namespaces |
 
-`local` runs the code as your user, with your file and network access, and
+`local` runs a copy of the code as your user, with your file and network access, and
 applies only the time and output limits. Use it only for code you trust. The
 factory never falls back to it by itself.
 
@@ -119,11 +119,19 @@ no finding is critical or high. Otherwise the problems go back to the developer
 agent, for at most 3 rounds. After that the task is `FAILED`. When a check cannot
 run at all, the task is `BLOCKED` or `FAILED`, never `DONE`.
 
-In step 4 the sandbox only reports what each expression returned. The comparison
-happens outside it, so the code cannot fake a pass without knowing the answer.
+In step 4 every case runs in a new container that holds no other case, so the code
+cannot look up the cases or affect the next one. The container only reports what
+the expression returned. The comparison happens outside it, so the code cannot
+fake a pass without knowing the answer. The code does see the inputs of the case
+it is running, because it is called with them.
+
+Steps 1, 2, 5 and 6 need four different agents. A task is `BLOCKED` when one agent
+would have to fill two of these roles.
 
 The evidence is in `record.output["verification"]`: the requirements, each round's
-checks and findings, and the token usage of each agent.
+checks and findings, and the agent, models and token usage of each role.
+`checked_by_other_models` says whether no checking model also wrote code, based on
+the models that really answered.
 
 ## How a task runs
 
