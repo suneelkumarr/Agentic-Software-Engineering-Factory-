@@ -148,12 +148,29 @@ class InMemoryTaskQueue(TaskQueue):
 
             return task
 
-    def acknowledge(self, task_id: str) -> None:
+    def _require_lease_locked(
+        self,
+        task_id: str,
+        attempt: int | None,
+    ) -> None:
+        if task_id not in self._in_flight:
+            raise TaskNotFoundError(
+                f"Task not in flight: {task_id}"
+            )
+        # Each delivery increments the attempt, so it identifies the lease.
+        if attempt is not None and attempt != self._attempts.get(task_id):
+            raise TaskNotFoundError(
+                f"Lease lost for task: {task_id} (attempt {attempt})"
+            )
+
+    def extend_lease(self, task_id: str, attempt: int | None = None) -> None:
         with self._lock:
-            if task_id not in self._in_flight:
-                raise TaskNotFoundError(
-                    f"Task not in flight: {task_id}"
-                )
+            self._require_lease_locked(task_id, attempt)
+            self._in_flight_since[task_id] = self._clock()
+
+    def acknowledge(self, task_id: str, attempt: int | None = None) -> None:
+        with self._lock:
+            self._require_lease_locked(task_id, attempt)
 
             del self._in_flight[task_id]
             self._in_flight_since.pop(task_id, None)
