@@ -186,3 +186,48 @@ def test_queue_and_worker_share_retry_policy():
 
     with pytest.raises(ValueError):
         InMemoryTaskQueue(max_attempts=2, retry_policy=policy)
+
+
+def test_extend_lease_postpones_visibility_timeout():
+
+    current_time = datetime(2026, 12, 23, 12, 0, 0, tzinfo=timezone.utc)
+    queue = InMemoryTaskQueue(
+        visibility_timeout_seconds=10.0,
+        clock=lambda: current_time,
+    )
+    task = make_task()
+    queue.enqueue(task)
+    queue.dequeue()
+
+    current_time += timedelta(seconds=8)
+    queue.extend_lease(task.task_id, attempt=1)
+
+    current_time += timedelta(seconds=8)
+    assert queue.recover_timed_out() == []
+
+    current_time += timedelta(seconds=2)
+    assert queue.recover_timed_out() == [task]
+
+
+def test_stale_lease_cannot_acknowledge_or_extend_redelivered_task():
+
+    current_time = datetime(2026, 12, 23, 12, 0, 0, tzinfo=timezone.utc)
+    queue = InMemoryTaskQueue(
+        visibility_timeout_seconds=10.0,
+        clock=lambda: current_time,
+    )
+    task = make_task()
+    queue.enqueue(task)
+    queue.dequeue()
+
+    current_time += timedelta(seconds=10)
+    queue.dequeue()
+
+    with pytest.raises(TaskNotFoundError):
+        queue.acknowledge(task.task_id, attempt=1)
+    with pytest.raises(TaskNotFoundError):
+        queue.extend_lease(task.task_id, attempt=1)
+    assert queue.in_flight_count == 1
+
+    queue.acknowledge(task.task_id, attempt=2)
+    assert queue.in_flight_count == 0

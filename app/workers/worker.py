@@ -1,13 +1,22 @@
+import logging
+from contextlib import contextmanager
 from datetime import datetime
-from typing import Callable
+from threading import Event, Thread
+from typing import Callable, Iterator
 
 from app.orchestrator.engine import Orchestrator
 from app.queue.base import TaskQueue
 from app.queue.dead_letter import DeadLetterQueue
-from app.queue.errors import DuplicateTaskError, QueueEmptyError
+from app.queue.errors import (
+    DuplicateTaskError,
+    QueueEmptyError,
+    TaskNotFoundError,
+)
 from app.retry.policy import RetryPolicy
 from app.retry.scheduler import RetryScheduler
 from app.schemas.task import ExecutionRecord, TaskRequest, TaskStatus, utc_now
+
+logger = logging.getLogger(__name__)
 
 
 class Worker:
@@ -96,6 +105,50 @@ class Worker:
             error_type=error_type,
         )
 
+    @contextmanager
+    def _keep_lease(self, task_id: str, attempt: int) -> Iterator[None]:
+        """Renew the task's lease in the background while it executes."""
+        timeout = getattr(self.queue, "visibility_timeout_seconds", None)
+        if timeout is None:
+            yield
+            return
+
+        stopped = Event()
+
+        def renew() -> None:
+            while not stopped.wait(timeout / 3):
+                try:
+                    self.queue.extend_lease(task_id, attempt=attempt)
+                except TaskNotFoundError:
+                    return
+
+        thread = Thread(
+            target=renew,
+            name=f"{self.worker_id}-lease",
+            daemon=True,
+        )
+        thread.start()
+        try:
+            yield
+        finally:
+            stopped.set()
+            thread.join()
+
+    def _acknowledge(self, task_id: str, attempt: int) -> bool:
+        """Return False if the task was redelivered to another worker."""
+        try:
+            self.queue.acknowledge(task_id, attempt=attempt)
+        except TaskNotFoundError:
+            logger.warning(
+                "Worker %s lost its lease on task %s (attempt %d); "
+                "leaving the outcome to the current lease holder",
+                self.worker_id,
+                task_id,
+                attempt,
+            )
+            return False
+        return True
+
     def process_one(
         self,
         now: datetime | None = None,
@@ -113,20 +166,22 @@ class Worker:
         attempt = task.attempt
 
         try:
-            result = self.orchestrator.execute(task)
+            with self._keep_lease(task.task_id, attempt):
+                result = self.orchestrator.execute(task)
         except Exception as exc:
-            self.queue.acknowledge(task.task_id)
-            self._handle_failure(
-                task=task,
-                attempt=attempt,
-                status=TaskStatus.FAILED,
-                reason=str(exc),
-                error_type=type(exc).__name__,
-                now=current_time,
-            )
+            if self._acknowledge(task.task_id, attempt):
+                self._handle_failure(
+                    task=task,
+                    attempt=attempt,
+                    status=TaskStatus.FAILED,
+                    reason=str(exc),
+                    error_type=type(exc).__name__,
+                    now=current_time,
+                )
             raise
 
-        self.queue.acknowledge(task.task_id)
+        if not self._acknowledge(task.task_id, attempt):
+            return result
 
         if result.status in {TaskStatus.DONE, TaskStatus.NO_OP}:
             return result
