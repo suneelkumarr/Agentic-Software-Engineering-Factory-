@@ -31,6 +31,15 @@ class DeveloperAgent(BaseAgent):
         context: AgentContext,
     ) -> AgentResult:
 
+        if context.workspace_path is not None:
+            (context.workspace_path / "task_summary.md").write_text(
+                f"# Task {context.task_id}\n\n"
+                f"{task.description}\n\n"
+                "Written by the placeholder Developer Agent. "
+                "No code was generated.\n",
+                encoding="utf-8",
+            )
+
         return AgentResult(
             status=TaskStatus.DONE,
             output={
