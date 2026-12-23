@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -77,7 +78,12 @@ class ArtifactManifest:
         workspace_path: str | Path,
         exclude_names: set[str] | None = None,
     ) -> "ArtifactManifest":
-        root = Path(workspace_path).resolve()
+        raw_root = Path(workspace_path)
+        if raw_root.is_symlink():
+            raise WorkspaceSecurityError(
+                f"Workspace path cannot be a symlink: {workspace_path}"
+            )
+        root = raw_root.resolve()
         if not root.is_dir():
             raise FileNotFoundError(f"Workspace directory not found: {root}")
 
@@ -86,13 +92,9 @@ class ArtifactManifest:
 
         for file_path in sorted(root.rglob("*")):
             if file_path.is_symlink():
-                resolved_target = file_path.resolve()
-                try:
-                    resolved_target.relative_to(root)
-                except ValueError as exc:
-                    raise WorkspaceSecurityError(
-                        f"Symlink escapes workspace boundary: {file_path}"
-                    ) from exc
+                raise WorkspaceSecurityError(
+                    f"Symlinks are not allowed in workspace artifacts: {file_path}"
+                )
 
             if not file_path.is_file():
                 continue
@@ -133,15 +135,44 @@ class ArtifactManifest:
         }
 
     def save(self, manifest_path: str | Path | None = None) -> Path:
-        root = Path(self.workspace_path).resolve()
+        raw_root = Path(self.workspace_path)
+        if raw_root.is_symlink():
+            raise WorkspaceSecurityError(
+                f"Workspace path cannot be a symlink: {self.workspace_path}"
+            )
+        root = raw_root.resolve()
+
         if manifest_path is None:
-            target = root / "artifact_manifest.json"
+            lexical_target = root / "artifact_manifest.json"
         else:
             candidate = Path(manifest_path)
-            target = (
+            lexical_target = (
                 candidate if candidate.is_absolute() else (root / candidate)
-            ).resolve()
+            )
 
+        # Check lexical path components for symlinks before resolving.
+        try:
+            rel_parts = lexical_target.relative_to(root).parts
+        except ValueError as exc:
+            raise WorkspaceSecurityError(
+                f"Manifest path escapes workspace boundary: {manifest_path}"
+            ) from exc
+
+        current = root
+        for part in rel_parts:
+            if part in ("", "."):
+                continue
+            if part == "..":
+                raise WorkspaceSecurityError(
+                    f"Manifest path escapes workspace boundary: {manifest_path}"
+                )
+            current = current / part
+            if current.is_symlink():
+                raise WorkspaceSecurityError(
+                    f"Manifest path cannot traverse or target a symlink: {current}"
+                )
+
+        target = lexical_target.resolve()
         try:
             target.relative_to(root)
         except ValueError as exc:
@@ -149,14 +180,16 @@ class ArtifactManifest:
                 f"Manifest path escapes workspace boundary: {manifest_path}"
             ) from exc
 
-        if target.is_symlink():
-            raise WorkspaceSecurityError(
-                f"Manifest path cannot be a symlink: {target}"
-            )
-
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(
-            json.dumps(self.to_dict(), indent=2),
-            encoding="utf-8",
-        )
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(target, flags, 0o644)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(self.to_dict(), indent=2))
+        except Exception:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
         return target

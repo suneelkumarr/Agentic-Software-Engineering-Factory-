@@ -104,6 +104,41 @@ class LocalWorkspaceManager(WorkspaceManager):
 
         return resolved
 
+    def _open_rel_fd(
+        self,
+        workspace: Path,
+        rel: Path,
+        flags: int,
+        mode: int = 0o644,
+        create_parents: bool = False,
+    ) -> int:
+        """Open a file relative to workspace using dir_fd (openat-style) when supported."""
+        dir_flags = (
+            os.O_RDONLY
+            | getattr(os, "O_DIRECTORY", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+        )
+        current_fd = os.open(workspace, dir_flags)
+        try:
+            parts = [p for p in rel.parts if p not in ("", ".")]
+            if not parts:
+                raise WorkspaceSecurityError("Empty relative path")
+
+            for parent in parts[:-1]:
+                if create_parents:
+                    try:
+                        os.mkdir(parent, 0o755, dir_fd=current_fd)
+                    except FileExistsError:
+                        pass
+                next_fd = os.open(parent, dir_flags, dir_fd=current_fd)
+                os.close(current_fd)
+                current_fd = next_fd
+
+            leaf_flags = flags | getattr(os, "O_NOFOLLOW", 0)
+            return os.open(parts[-1], leaf_flags, mode, dir_fd=current_fd)
+        finally:
+            os.close(current_fd)
+
     def write_file(
         self,
         execution_id: str,
@@ -111,14 +146,26 @@ class LocalWorkspaceManager(WorkspaceManager):
         content: str,
     ) -> Path:
         target = self.resolve_path(execution_id, relative_path)
-        target.parent.mkdir(parents=True, exist_ok=True)
         if target.is_symlink():
             raise WorkspaceSecurityError(
                 f"Cannot write to symlink inside workspace: {relative_path}"
             )
 
         flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(target, flags, 0o644)
+        if os.open in os.supports_dir_fd:
+            workspace = self.get_workspace(execution_id)
+            rel = target.relative_to(workspace)
+            fd = self._open_rel_fd(
+                workspace,
+                rel,
+                flags=flags,
+                mode=0o644,
+                create_parents=True,
+            )
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(target, flags, 0o644)
+
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(content)
@@ -146,7 +193,13 @@ class LocalWorkspaceManager(WorkspaceManager):
             )
 
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(target, flags)
+        if os.open in os.supports_dir_fd:
+            workspace = self.get_workspace(execution_id)
+            rel = target.relative_to(workspace)
+            fd = self._open_rel_fd(workspace, rel, flags=flags)
+        else:
+            fd = os.open(target, flags)
+
         try:
             with os.fdopen(fd, "r", encoding="utf-8") as fh:
                 return fh.read()

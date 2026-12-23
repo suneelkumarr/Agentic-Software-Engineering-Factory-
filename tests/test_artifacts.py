@@ -105,3 +105,34 @@ def test_collect_from_workspace_rejects_escaping_symlink(tmp_path):
 
     with pytest.raises(WorkspaceSecurityError):
         ArtifactManifest.collect_from_workspace("execution-sym", ws)
+
+
+def test_collect_from_workspace_rejects_internal_symlink(tmp_path):
+    manager = LocalWorkspaceManager(root_dir=tmp_path / "workspaces")
+    ws = manager.create_workspace("execution-int-sym")
+    real_file = manager.write_file("execution-int-sym", "real.txt", "data")
+    link_path = ws / "alias.txt"
+
+    try:
+        link_path.symlink_to(real_file)
+    except OSError:
+        pytest.skip("Symlink creation requires elevated privileges on this host")
+
+    with pytest.raises(WorkspaceSecurityError):
+        ArtifactManifest.collect_from_workspace("execution-int-sym", ws)
+
+
+def test_manifest_save_rejects_symlink_target_before_resolve(tmp_path):
+    manager = LocalWorkspaceManager(root_dir=tmp_path / "workspaces")
+    ws = manager.create_workspace("execution-save-sym")
+    target_file = manager.write_file("execution-save-sym", "real.json", "{}")
+    manifest = ArtifactManifest.collect_from_workspace("execution-save-sym", ws)
+
+    link_path = ws / "manifest_link.json"
+    try:
+        link_path.symlink_to(target_file)
+    except OSError:
+        pytest.skip("Symlink creation requires elevated privileges on this host")
+
+    with pytest.raises(WorkspaceSecurityError):
+        manifest.save("manifest_link.json")
