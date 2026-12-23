@@ -4,13 +4,13 @@ A modular Python platform for orchestrating specialist AI agents
 across software engineering workflows.
 
 The pipeline runs end to end. Its developer agent asks Claude for Python code,
-writes it to an isolated workspace and runs its tests. A task is `DONE` only
-when those tests pass.
+writes it to an isolated workspace and runs its tests in a locked-down Docker
+container. A task is `DONE` only when those tests pass.
 
 ## Setup
 
-Requires Python 3.11 or later. The dependencies are pytest and the
-Anthropic SDK.
+Requires Python 3.11 or later, and Docker to run generated code. The Python
+dependencies are pytest and the Anthropic SDK.
 
 ```
 python -m venv .venv
@@ -28,6 +28,13 @@ export ANTHROPIC_API_KEY=...   # your own key; never commit it
 `MODEL_NAME` is optional and defaults to `claude-opus-5-6`. The app reads these
 from the environment and does not load a `.env` file.
 
+Build the image that generated tests run in. Without Docker or this image,
+developer tasks are `BLOCKED` before any model call is made.
+
+```
+docker build -t software-factory-sandbox app/sandbox/image
+```
+
 Run the sample task, which makes paid model calls:
 
 ```
@@ -39,6 +46,32 @@ Run the tests:
 ```
 python -m pytest -v
 ```
+
+The tests of the Docker sandbox are skipped when Docker or the image is missing.
+Set `REQUIRE_DOCKER_SANDBOX=1` to make them fail instead, as CI does.
+
+## Sandbox
+
+Generated tests run in a new container each time. It has:
+
+- no network, and nothing from your machine mounted. The code works on a copy of
+  the workspace, and what it changes there is discarded.
+- a read-only system, an unprivileged user and no capabilities.
+- limits on time, output, memory, CPU, processes and disk. `SandboxLimits` in
+  `app/sandbox/base.py` holds the defaults: 120 seconds, 1 MB of output, 512 MB
+  of memory, 1 CPU, 128 processes and 128 MB of disk.
+
+The container is removed afterwards, with every process in it. It shares your
+machine's kernel, so it is not as strong as a virtual machine.
+
+| Variable | Meaning |
+| --- | --- |
+| `SANDBOX_BACKEND` | `docker` (default) or `local` |
+| `SANDBOX_IMAGE` | Image to use, by default `software-factory-sandbox` |
+
+`local` runs the code as your user, with your file and network access, and
+applies only the time and output limits. Use it only for code you trust. The
+factory never falls back to it by itself.
 
 ## How a task runs
 
@@ -100,6 +133,7 @@ Workspaces are not deleted automatically.
 | `app/pipeline.py` | Submits tasks and runs the worker until idle |
 | `app/agents` | Agent contract, registry and the developer agent |
 | `app/models` | Model interface, Claude adapter and a fake for tests |
+| `app/sandbox` | Runs generated code with limits, in Docker or locally |
 | `app/verification` | Runs the tests of generated code |
 | `app/orchestrator` | Runs one attempt and records the outcome |
 | `app/workflow` | Allowed status transitions |
@@ -118,8 +152,8 @@ Workspaces are not deleted automatically.
 - The queue, pending retries and dead-letter queue are in memory, so they are
   lost when the process stops. Execution records are kept.
 - The application runs one worker in one process.
-- A workspace is a separate directory, not a security sandbox. Generated tests
-  run as your user, with your file and network access.
+- The sandbox covers the tests of generated code. Nothing protects you when you
+  run code from a workspace yourself.
 - There is no API, model routing or budgets, MCP integration or multi-agent planning.
 
 See [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) for the design, decisions and

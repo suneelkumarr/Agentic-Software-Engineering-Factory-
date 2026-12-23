@@ -3,6 +3,7 @@ import time
 
 import pytest
 
+from app.sandbox import LocalProcessBackend, SandboxLimits
 from app.sandbox.process import run_limited
 from app.verification import PytestRunner
 
@@ -87,7 +88,9 @@ def test_runner_stops_tests_that_print_too_much(tmp_path, body):
     (tmp_path / "test_flood.py").write_text(
         f"import os, subprocess, sys\n\ndef test_flood():\n    {body}\n"
     )
-    report = PytestRunner(max_output_bytes=50_000).run(
+    report = PytestRunner(
+        LocalProcessBackend(), SandboxLimits(output_bytes=50_000)
+    ).run(
         tmp_path, ["test_flood.py"]
     )
 

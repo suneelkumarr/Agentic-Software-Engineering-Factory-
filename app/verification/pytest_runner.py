@@ -1,22 +1,23 @@
-import os
 import shlex
-import site
-import sys
-import tempfile
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Sequence
 
-from app.sandbox.process import run_limited
-
-# Everything else, API keys included, is withheld from generated code.
-PASSED_THROUGH_ENV = ("PATH", "LANG", "LC_ALL", "SYSTEMROOT", "PATHEXT")
+from app.sandbox import (
+    SandboxBackend,
+    SandboxCommand,
+    SandboxLimits,
+    SandboxPaths,
+    SandboxResult,
+    create_sandbox_from_env,
+)
 
 # How much of the end of the output is kept in the report.
 OUTPUT_LIMIT = 6000
-# The tests are stopped when they print more than this.
-MAX_OUTPUT_BYTES = 1_000_000
+
+_CONFIG = "pytest.ini"
+_RESULTS = "results.xml"
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,9 @@ class TestReport:
     skipped: int
     timed_out: bool
     output_limited: bool
+    memory_limited: bool
+    # Name of the backend the tests ran in.
+    sandbox: str
     output: str
 
     @property
@@ -46,44 +50,30 @@ class TestReport:
 
 
 class PytestRunner:
-    """Runs a workspace's tests in a separate process.
+    """Runs a workspace's tests in a sandbox.
 
-    The process gets a time limit, an output limit, a temporary home folder and
-    no inherited secrets. It is NOT a sandbox: the code still runs as the current user, with
-    that user's file and network access.
+    Without a backend it uses the one chosen by the environment, which is
+    Docker unless SANDBOX_BACKEND says otherwise.
     """
 
     def __init__(
         self,
-        timeout_seconds: float = 120.0,
-        max_output_bytes: int = MAX_OUTPUT_BYTES,
+        backend: SandboxBackend | None = None,
+        limits: SandboxLimits = SandboxLimits(),
     ):
-        if timeout_seconds <= 0:
-            raise ValueError("timeout_seconds must be positive")
-        if max_output_bytes <= 0:
-            raise ValueError("max_output_bytes must be positive")
-        self.timeout_seconds = timeout_seconds
-        self.max_output_bytes = max_output_bytes
+        self.backend = backend or create_sandbox_from_env()
+        self.limits = limits
+
+    def check_available(self) -> None:
+        """Raise SandboxUnavailableError when tests cannot be run."""
+        self.backend.check_available()
 
     def run(self, workspace: Path, test_paths: Sequence[str]) -> TestReport:
         if not test_paths:
             raise ValueError("test_paths cannot be empty")
 
-        with tempfile.TemporaryDirectory(
-            prefix="factory-tests-", ignore_cleanup_errors=True
-        ) as scratch_name:
-            # Kept outside the workspace, so generated files cannot replace it.
-            scratch = Path(scratch_name)
-            config = scratch / "pytest.ini"
-            config.write_text(
-                "[pytest]\n"
-                f"pythonpath = {shlex.quote(workspace.as_posix())}\n",
-                encoding="utf-8",
-            )
-            results = scratch / "results.xml"
-
-            command = [
-                sys.executable,
+        def arguments(paths: SandboxPaths) -> list[str]:
+            return [
                 "-B",
                 "-P",
                 "-m",
@@ -92,71 +82,77 @@ class PytestRunner:
                 # pytest would otherwise save what tests print in a temporary
                 # file, where the output limit cannot see it.
                 "--capture=no",
+                # Kept outside the workspace, so that a generated
+                # configuration file is not used.
                 "-c",
-                str(config),
-                f"--rootdir={workspace}",
+                str(paths.scratch / _CONFIG),
+                "-o",
+                f"pythonpath={shlex.quote(paths.workspace.as_posix())}",
+                f"--rootdir={paths.workspace}",
                 "--import-mode=importlib",
                 "-p",
                 "no:cacheprovider",
-                f"--basetemp={scratch / 'pytest-tmp'}",
-                f"--junitxml={results}",
+                f"--basetemp={paths.scratch / 'pytest-tmp'}",
+                f"--junitxml={paths.scratch / _RESULTS}",
                 "--",
                 *test_paths,
             ]
-            outcome = run_limited(
-                command,
-                timeout_seconds=self.timeout_seconds,
-                output_bytes=self.max_output_bytes,
-                cwd=workspace,
-                env=self._environment(scratch),
-            )
-            passed, failed, skipped = self._read_counts(results)
 
-        output = outcome.stdout.decode("utf-8", errors="replace")
-        if outcome.timed_out:
-            output += f"\nTests stopped after {self.timeout_seconds:g} seconds."
-        if outcome.output_limited:
-            output += (
-                "\nTests stopped after printing more than "
-                f"{self.max_output_bytes} bytes."
-            )
+        result = self.backend.run(
+            workspace,
+            SandboxCommand(
+                arguments=arguments,
+                report_name=_RESULTS,
+                scratch_files={_CONFIG: "[pytest]\n"},
+                env={
+                    "PYTHONIOENCODING": "utf-8",
+                    "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+                },
+            ),
+            self.limits,
+        )
+        passed, failed, skipped = self._read_counts(result.report)
+        output = result.output + self._stop_reason(result)
 
         return TestReport(
-            exit_code=outcome.exit_code,
+            exit_code=result.exit_code,
             passed=passed,
             failed=failed,
             skipped=skipped,
-            timed_out=outcome.timed_out,
-            output_limited=outcome.output_limited,
+            timed_out=result.timed_out,
+            output_limited=result.output_limited,
+            memory_limited=result.memory_limited,
+            sandbox=self.backend.name,
             output=output[-OUTPUT_LIMIT:],
         )
 
-    @staticmethod
-    def _environment(scratch: Path) -> dict[str, str]:
-        env = {
-            name: os.environ[name]
-            for name in PASSED_THROUGH_ENV
-            if name in os.environ
-        }
-        for name in ("HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP"):
-            env[name] = str(scratch)
-        # Changing HOME would otherwise hide a pytest installed with --user.
-        env["PYTHONUSERBASE"] = site.getuserbase()
-        env["PYTHONIOENCODING"] = "utf-8"
-        env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
-        return env
+    def _stop_reason(self, result: SandboxResult) -> str:
+        reason = ""
+        if result.timed_out:
+            reason += f"\nTests stopped after {self.limits.timeout_seconds:g} seconds."
+        if result.output_limited:
+            reason += (
+                "\nTests stopped after printing more than "
+                f"{self.limits.output_bytes} bytes."
+            )
+        if result.memory_limited:
+            reason += (
+                f"\nThe tests used more than {self.limits.memory_mb} MB of memory, "
+                "so a process was stopped."
+            )
+        return reason
 
     @staticmethod
-    def _read_counts(results: Path) -> tuple[int, int, int]:
-        try:
-            suites = list(ET.parse(results).getroot().iter("testsuite"))
-        except (OSError, ET.ParseError):
-            # pytest did not finish, so nothing counts as passed.
-            return 0, 0, 0
-
+    def _read_counts(report: bytes) -> tuple[int, int, int]:
         def total(name: str) -> int:
             return sum(int(suite.get(name, 0)) for suite in suites)
 
-        failed = total("failures") + total("errors")
-        skipped = total("skipped")
-        return max(total("tests") - failed - skipped, 0), failed, skipped
+        try:
+            suites = list(ET.fromstring(report).iter("testsuite"))
+            failed = total("failures") + total("errors")
+            skipped = total("skipped")
+            return max(total("tests") - failed - skipped, 0), failed, skipped
+        except (ET.ParseError, ValueError, LookupError):
+            # pytest did not finish, or the code damaged the report, so
+            # nothing counts as passed.
+            return 0, 0, 0
