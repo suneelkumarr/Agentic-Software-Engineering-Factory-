@@ -1,4 +1,5 @@
 import os
+import shutil
 import site
 import stat
 import sys
@@ -24,7 +25,7 @@ class LocalProcessBackend(SandboxBackend):
 
     This is NOT isolation: the code has the current user's file and network
     access. It gets the time and output limits, a temporary home folder and no
-    inherited secrets. The CPU, memory, process and disk limits are not applied.
+    inherited secrets, and works on a copy of the workspace. The CPU, memory, process and disk limits are not applied.
     """
 
     name = "local"
@@ -40,8 +41,13 @@ class LocalProcessBackend(SandboxBackend):
     ) -> SandboxResult:
         with tempfile.TemporaryDirectory(
             prefix="factory-tests-", ignore_cleanup_errors=True
-        ) as scratch_name:
-            scratch = Path(scratch_name)
+        ) as root:
+            scratch = Path(root, "scratch")
+            scratch.mkdir()
+            # As in a container, what the code changes is discarded.
+            workspace = Path(
+                shutil.copytree(workspace, Path(root, "workspace"), symlinks=True)
+            )
             for name, content in command.scratch_files.items():
                 (scratch / name).write_text(content, encoding="utf-8")
 

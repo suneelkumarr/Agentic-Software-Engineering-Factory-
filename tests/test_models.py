@@ -17,6 +17,7 @@ from app.models import (
     ModelRequest,
     ModelUnavailableError,
     create_model_from_env,
+    create_verification_model_from_env,
 )
 
 REQUEST = ModelRequest(
@@ -215,9 +216,16 @@ def test_provider_selection():
 
 def test_checking_agents_can_use_another_model():
     env = {"MODEL_PROVIDER": "anthropic", "MODEL_NAME": "writer"}
-    names = ("VERIFICATION_MODEL_NAME", "MODEL_NAME")
-
-    assert create_model_from_env(env, names)._model == "writer"
     env["VERIFICATION_MODEL_NAME"] = "checker"
-    assert create_model_from_env(env, names)._model == "checker"
+
+    assert create_verification_model_from_env(env)._model == "checker"
     assert create_model_from_env(env)._model == "writer"
+    assert create_verification_model_from_env({}) is None
+
+
+@pytest.mark.parametrize("name", ["", "claude-opus-5-6", "claude-opus-5-5"])
+def test_checking_agents_use_another_model_by_default(name):
+    env = {"MODEL_PROVIDER": "anthropic", "MODEL_NAME": name}
+
+    writer = create_model_from_env(env)._model
+    assert create_verification_model_from_env(env)._model != writer

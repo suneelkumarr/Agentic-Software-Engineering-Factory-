@@ -2,14 +2,13 @@
 
 It is copied there, so it uses only the standard library. Nothing here is
 trusted: the generated code runs in the same process and can change whatever
-this reports. It is therefore never told what is expected, and the verdict is
-reached outside, in acceptance.py.
+this reports. It is therefore given a single case and never told what is
+expected. The verdict is reached outside, in acceptance.py.
 
-Usage: probe.py SCRATCH WORKSPACE CASE_SECONDS [CASE_NUMBER]
+Usage: probe.py SCRATCH WORKSPACE
 """
 
 import json
-import subprocess
 import sys
 from pathlib import Path
 
@@ -36,35 +35,14 @@ def observe(case):
     return {"value": value}
 
 
-def main(scratch, workspace, case_seconds, number=None):
-    scratch = Path(scratch)
-    cases = json.loads((scratch / "cases.json").read_text("utf-8"))
-    if number is not None:
-        sys.path.insert(0, workspace)
-        observation = json.dumps(observe(cases[int(number)]))
-        (scratch / f"observation-{number}.json").write_text(observation, "utf-8")
-        return
-
-    # Each case gets its own process, so that one cannot affect the next.
-    observations = {}
-    for number in range(len(cases)):
-        try:
-            subprocess.run(
-                [
-                    *(sys.executable, "-B", "-P", __file__),
-                    *(str(scratch), workspace, case_seconds, str(number)),
-                ],
-                stdin=subprocess.DEVNULL,
-                timeout=float(case_seconds),
-            )
-            path = scratch / f"observation-{number}.json"
-            observations[number] = json.loads(path.read_text("utf-8"))
-        except subprocess.TimeoutExpired:
-            observations[number] = {"timed_out": True}
-        except (OSError, ValueError, RecursionError):
-            # The process ended without an observation, which counts as failed.
-            pass
-    (scratch / "observations.json").write_text(json.dumps(observations), "utf-8")
+def main(scratch, workspace):
+    path = Path(scratch, "case.json")
+    case = json.loads(path.read_text("utf-8"))
+    # Gone before any generated code is imported.
+    path.unlink()
+    sys.path.insert(0, workspace)
+    observation = json.dumps(observe(case))
+    Path(scratch, "observation.json").write_text(observation, "utf-8")
 
 
 if __name__ == "__main__":

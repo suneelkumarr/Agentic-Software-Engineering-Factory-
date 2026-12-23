@@ -13,7 +13,10 @@ from app.models.errors import (
     ModelRefusedError,
     ModelUnavailableError,
 )
-from app.models.factory import create_model_from_env
+from app.models.factory import (
+    create_model_from_env,
+    create_verification_model_from_env,
+)
 from app.models.fake import FakeModel
 
 __all__ = [
@@ -30,4 +33,5 @@ __all__ = [
     "ModelResponse",
     "ModelUnavailableError",
     "create_model_from_env",
+    "create_verification_model_from_env",
 ]

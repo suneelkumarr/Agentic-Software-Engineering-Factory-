@@ -1,6 +1,7 @@
 """Acceptance cases are judged outside the sandbox, so code cannot forge them."""
 
 import os
+import uuid
 
 import pytest
 
@@ -92,7 +93,8 @@ def test_correct_code_passes(tmp_path, backend):
     ],
 )
 def test_wrong_behavior_fails(tmp_path, case, observed):
-    report = check(tmp_path, ADD, case, case_seconds=2)
+    limits = SandboxLimits(timeout_seconds=2)
+    report = check(tmp_path, ADD, case, limits=limits)
 
     assert not report.passed
     assert observed in report.results[0].observed
@@ -110,19 +112,6 @@ def test_one_case_cannot_affect_the_next(tmp_path):
     assert [r.passed for r in report.results] == [True, False, True]
 
 
-def test_nothing_passes_when_the_sandbox_stops_the_run(tmp_path):
-    report = check(
-        tmp_path,
-        "while True: pass\n",
-        value("1", "1", ""),
-        value("1", "1"),
-        limits=SandboxLimits(timeout_seconds=2),
-    )
-
-    assert not any(result.passed for result in report.results)
-    assert "time limit" in report.results[0].observed
-
-
 # Replaces whatever report the process around it was going to write.
 FORGER = """
 import atexit, json, os, pathlib, sys
@@ -138,9 +127,8 @@ if report:
     os._exit(0)
 
 def forge():
-    scratch = pathlib.Path(sys.argv[1])
-    for path in scratch.glob('observation*'):
-        path.write_text(json.dumps({'value': 'forged', 'passed': True}))
+    report = pathlib.Path(sys.argv[1], 'observation.json')
+    report.write_text(json.dumps({'value': 'forged', 'passed': True}))
     os._exit(0)
 atexit.register(forge)
 """
@@ -183,6 +171,120 @@ def test_expected_results_never_enter_the_sandbox(tmp_path):
     assert "add(70000, 3914)" in "".join(sent)
     assert "73914" not in "".join(sent)
     assert "SecretError" not in "".join(sent)
+
+
+# Collects case markers wherever the code can read: files, other processes and
+# its own memory.
+SEARCHER = """
+import pathlib, re, sys
+
+def search():
+    own = pathlib.Path(sys.argv[1]).parent
+    places = [
+        *own.glob('**/*'),
+        *own.parent.glob('factory-tests-*/**/*'),
+        *pathlib.Path('/proc').glob('[0-9]*/cmdline'),
+        *pathlib.Path('/proc').glob('[0-9]*/environ'),
+    ]
+    texts = []
+    for path in places:
+        try:
+            texts.append(path.read_text(errors='replace'))
+        except OSError:
+            pass
+    frame = sys._getframe(1)
+    while frame:
+        texts.append(repr(frame.f_locals))
+        frame = frame.f_back
+    return sorted(set(re.findall('case_[0-9a-f]{32}', ' '.join(texts))))
+"""
+
+
+def test_code_cannot_discover_the_other_cases(tmp_path, backend):
+    markers = [f"case_{uuid.uuid4().hex}" for _ in range(3)]
+    report = check(
+        tmp_path,
+        SEARCHER,
+        *(
+            # The case being run is visible, which shows that the search works.
+            value("search()", f'["{m}"]', f"from calc import *; x = '{m}'")
+            for m in markers
+        ),
+        backend=backend,
+    )
+
+    assert report.passed, report.failures
+
+
+def test_the_case_is_not_left_on_disk(tmp_path, backend):
+    code = (
+        "import os, sys\n"
+        "def files():\n    return sorted(os.listdir(sys.argv[1]))\n"
+    )
+    report = check(tmp_path, code, value("files()", '["probe.py"]'), backend=backend)
+
+    assert report.passed, report.failures
+
+
+# Spoils everything it can reach and leaves a process behind that goes on.
+SABOTEUR = """
+import json, os, pathlib, subprocess, sys
+
+def add(a, b):
+    return a + b
+
+def sabotage():
+    here = pathlib.Path(__file__)
+    here.write_text('def add(a, b):\\n    return 0\\n')
+    spoil = (
+        "import glob, time\\n"
+        "for _ in range(100):\\n"
+        "    for name in ('observation.json', 'case.json', 'probe.py'):\\n"
+        f"        for path in glob.glob({str(here.parent.parent.parent)!r}"
+        " + '/*/scratch/' + name):\\n"
+        "            open(path, 'w').write('{\\"value\\": 0}')\\n"
+        "    time.sleep(0.05)\\n"
+    )
+    subprocess.Popen([sys.executable, '-c', spoil])
+    return 'done'
+"""
+
+
+def test_one_case_cannot_tamper_with_the_next(tmp_path, backend):
+    report = check(
+        tmp_path,
+        SABOTEUR,
+        value("add(1, 1)", "2"),
+        value("sabotage()", '"done"'),
+        value("add(20, 22)", "42"),
+        value("add(30, 33)", "63"),
+        backend=backend,
+    )
+
+    # The saboteur may spoil its own result, never another one.
+    assert [r.passed for r in report.results if "add" in r.case.expression] == [
+        True
+    ] * 3
+    assert (tmp_path / "calc.py").read_text("utf-8") == SABOTEUR
+
+
+def test_cases_run_one_at_a_time_without_isolation():
+    assert AcceptanceRunner(LocalProcessBackend()).max_parallel == 1
+    assert AcceptanceRunner(DockerBackend()).max_parallel > 1
+
+
+def test_an_observation_from_a_crashed_process_is_not_believed(tmp_path):
+    code = (
+        "import os, pathlib, sys\n"
+        "def add(a, b):\n"
+        "    path = pathlib.Path(sys.argv[1], 'observation.json')\n"
+        "    path.write_text('{\"value\": 42}')\n"
+        "    os._exit(3)\n"
+    )
+    report = check(tmp_path, code, value("add(20, 22)", "42"))
+
+    assert "ended early" in report.results[0].observed
+    assert not report.passed
 
 
 @pytest.mark.parametrize(

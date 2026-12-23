@@ -5,14 +5,15 @@ from app.models.base import LanguageModel
 from app.models.claude import DEFAULT_CLAUDE_MODEL, ClaudeModel
 from app.models.errors import ModelConfigurationError
 
+# The first one that did not write the code checks it. Both are of the same
+# class, so that checking is not the weaker half.
+CHECKING_CLAUDE_MODELS = ("claude-opus-5-5", DEFAULT_CLAUDE_MODEL)
+
 
 def create_model_from_env(
     env: Mapping[str, str] | None = None,
-    name_variables: tuple[str, ...] = ("MODEL_NAME",),
 ) -> LanguageModel | None:
     """Build the model chosen by MODEL_PROVIDER, or None when it is unset.
-
-    Its name comes from the first of name_variables that is set.
 
     To add a provider, implement LanguageModel and add a branch here.
     """
@@ -22,6 +23,25 @@ def create_model_from_env(
     if not provider:
         return None
     if provider == "anthropic":
-        names = (env.get(variable, "").strip() for variable in name_variables)
-        return ClaudeModel(model=next(filter(None, names), DEFAULT_CLAUDE_MODEL))
+        return ClaudeModel(model=_writer_name(env))
     raise ModelConfigurationError(f"Unknown MODEL_PROVIDER: {provider}")
+
+
+def create_verification_model_from_env(
+    env: Mapping[str, str] | None = None,
+) -> LanguageModel | None:
+    """Build the model for the agents that check the developer agent's work.
+
+    VERIFICATION_MODEL_NAME chooses it. By default it differs from the model
+    that writes the code, because a model tends to miss its own mistakes.
+    """
+    env = dict(os.environ if env is None else env)
+    name = env.get("VERIFICATION_MODEL_NAME", "").strip()
+    if not name:
+        writer = _writer_name(env)
+        name = next(m for m in CHECKING_CLAUDE_MODELS if m != writer)
+    return create_model_from_env({**env, "MODEL_NAME": name})
+
+
+def _writer_name(env: Mapping[str, str]) -> str:
+    return env.get("MODEL_NAME", "").strip() or DEFAULT_CLAUDE_MODEL
