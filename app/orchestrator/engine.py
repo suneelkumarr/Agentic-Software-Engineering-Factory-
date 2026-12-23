@@ -108,6 +108,7 @@ class Orchestrator:
                     execution_id=context.execution_id,
                     workspace_path=context.workspace_path,
                 )
+                manifest.save()
                 record.artifacts = [
                     entry.to_dict() for entry in manifest.artifacts
                 ]

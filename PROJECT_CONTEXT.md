@@ -255,7 +255,7 @@ A richer future workflow was discussed:
 `RECEIVED → ANALYZING → DESIGNING → DESIGN_REVIEW → PLANNING → IMPLEMENTING → SIMPLIFYING → VERIFYING → REVIEWING → RISK_CHECK → AWAITING_APPROVAL → PR_READY → COMPLETED`
 
 Failure, cancellation, and blocked branches must be explicit. This
-workflow is proposed and is not in the Day 1 code.
+workflow is proposed and is not in the current code.
 
 Agent handoffs should use explicit, versioned artifacts, not hidden
 conversational state. Examples: requirements artifact, architecture
@@ -269,21 +269,22 @@ already have succeeded.
 
 # 8. Model Gateway
 
-Planned, not implemented in the Day 1 repository. Responsibilities may
+Partly implemented: `app/models` has a provider-neutral interface and a
+Claude adapter. The full gateway is planned. Its responsibilities may
 include provider-neutral invocation, capability discovery, routing,
 context-window management, token/cost tracking, timeouts, rate limits,
 structured output validation, provider adapters, fallback policy, and
 model/version observability.
 
 Model changes should be evaluated before rollout and support controlled
-rollout/rollback. Claude and OpenAI/Codex were discussed; no exclusive
-provider choice is locked.
+rollout/rollback. The user chose Claude for the developer agent. The
+interface keeps other providers possible.
 
 # 9. MCP Gateway and tools
 
 MCP is part of the intended integration direction. The user's wider
-ecosystem context indicates MCP is already working, but the Day 1
-Factory repository does not contain an MCP implementation.
+ecosystem context indicates MCP is already working, but this Factory
+repository does not contain an MCP implementation.
 
 The Factory's MCP integration should centralize server/tool discovery,
 expose tools through controlled adapters, enforce per-agent allowlists,
@@ -349,110 +350,105 @@ decisions. - Artifact references and failure classification.
 Use task, execution, and correlation IDs. OpenTelemetry was discussed as
 a candidate, not selected or implemented.
 
-# 14. Current repository and Day 1 implementation
+# 14. Current repository and implementation
 
-Repository:
-`https://github.com/suneelkumarr/Agentic-Software-Engineering-Factory-`\
-Default branch: `main`.
-
-The repository was initially observed as empty. The user later pushed
-Day 1 files, and the repository contents were successfully retrieved.
-
-Inspected structure:
+The code covers Day 1 through Day 8 of the build. A task runs end to end
+through the queue, worker, orchestrator, agent and workspace, and its
+artifacts and execution record are saved.
 
 ``` text
 app/
-├── __init__.py
-├── main.py
-├── core/
-│   ├── __init__.py
-│   └── config.py
-├── agents/
-│   ├── __init__.py
-│   ├── base.py
-│   ├── developer.py
-│   └── registry.py
-├── orchestrator/
-│   ├── __init__.py
-│   └── engine.py
-└── schemas/
-    ├── __init__.py
-    └── task.py
+├── main.py            create_application() wiring and sample task
+├── pipeline.py        submit() and run_until_idle()
+├── core/              settings
+├── schemas/           task, context, result, record, agent manifest
+├── agents/            contract, typed errors, registry, developer agent
+├── models/            model interface, Claude adapter, fake for tests
+├── verification/      runs the tests of generated code
+├── orchestrator/      runs one attempt and records it
+├── workflow/          status state machine
+├── repositories/      execution records: SQLite and in-memory
+├── queue/             in-memory task queue and dead-letter queue
+├── workers/           worker
+├── retry/             retry policy and delayed scheduler
+├── workspaces/        isolated local directories
+└── artifacts/         manifest with SHA-256 hashes
 
-tests/
-├── __init__.py
-├── test_agents.py
-└── test_orchestrator.py
-
-.env.example
-.gitignore
-README.md
-requirements.txt
+tests/                 unit tests per package, plus test_pipeline.py (end to end)
+.github/workflows/     CI on Python 3.12
 ```
 
-## 14.1 Day 1 components
+## 14.1 Build history
 
-  Component           Inspected behavior
-  ------------------- ----------------------------------------------------
-  `BaseAgent`         Abstract base with `execute()` contract
-  `DeveloperAgent`    Deterministic placeholder
-  `AgentRegistry`     Register/discover agents by name
-  `TaskRequest`       Description, agent name, metadata, task ID
-  `AgentResult`       Status, output, optional error
-  `ExecutionRecord`   Task identity, status, timestamps, output/error
-  `Orchestrator`      Resolve agent, execute, capture result/errors
-  `main.py`           Creates registry/orchestrator and runs sample task
-  Tests               Seven test functions present in inspected files
+Only the Day 8 commit names its day. The other day numbers follow commit
+order, which differs from the original plan for Days 5 to 7.
 
-**Important:** DeveloperAgent does not generate code with an LLM. It
-returns a deterministic placeholder response saying the task was
-received/processed and that real code generation is planned later. Day 1
-proves orchestration plumbing, not autonomous software development.
+-   Day 1: contracts, registry, orchestrator, placeholder agent.
+-   Day 2: lifecycle, `AgentContext`, typed errors, validation, CI.
+-   Day 3: agent manifest and capability discovery.
+-   Day 4: workflow state machine and transition history.
+-   Day 5: execution repositories (SQLite and in-memory).
+-   Day 6: task queue and worker.
+-   Day 7: retry policy, delayed retries, dead-letter queue.
+-   Day 8: isolated workspaces and artifact manifest.
+-   Pipeline wiring: `app/main.py` connects all of the above.
+-   Real developer agent: model interface, Claude adapter, verification.
 
-**Test status:** Test files were inspected, but tests were not
-independently executed in the GitHub review. The user reported
-completing Day 1 and pushing code. Treat passing tests as user-reported
-until a CI run or local output confirms them.
+## 14.2 Runtime behavior
 
-## 14.2 Day 1 known gaps
+-   Each attempt gets its own execution ID, execution record and
+    workspace. The task ID stays the same across attempts.
+-   A FAILED attempt with a retryable error type is retried with
+    exponential backoff, by default 3 attempts with 5 and 10 second
+    delays. Unknown error types are not retried.
+-   BLOCKED tasks and tasks out of attempts go to the dead-letter queue.
+-   When the agent returns a result, the orchestrator writes
+    `artifact_manifest.json` to the workspace and stores the artifact
+    list on the execution record.
+-   `run_until_idle()` blocks while waiting for a retry delay.
 
-1.  Orchestrator catches `KeyError` broadly; an internal agent
-    `KeyError` could be misclassified as a missing-agent block.
-2.  Agent output is not validated.
-3.  No standard lifecycle beyond `execute()`.
-4.  No execution context with execution/correlation IDs.
-5.  No persistent execution history.
-6.  No retries, timeout, cancellation, or concurrency control.
-7.  No API/UI.
-8.  No real LLM integration.
-9.  No MCP Gateway in this repository.
-10. No policy/approval engine.
-11. No evaluation framework.
-12. No CI workflow in the inspected Day 1 files.
+`DeveloperAgent` asks a model for files, writes them to the workspace and
+runs their tests. Failures go back to the model, for at most 3 attempts.
 
-These are known gaps, not reasons to discard the foundation.
+-   `DONE`: the generated tests ran and passed.
+-   `BLOCKED`: no model, workspace or valid credentials.
+-   `FAILED`: a refusal or no passing tests, which is not retried, or a
+    temporary provider outage, which is.
 
-# 15. Day 2 plan and proposed changes
+**Important:** The Claude adapter is tested against a fake HTTP
+transport. No live call has been verified yet.
 
-Day 2 was introduced as **Agent Contract & Lifecycle Engineering**. Code
-was shared in the conversation, but the user has not confirmed that Day
-2 code was implemented or pushed. Therefore, this section describes the
-target, not completed repository state.
+## 14.3 Known gaps
 
-Planned work: - Typed agent exceptions. - `AgentContext`. - Lifecycle:
-initialize → validate → execute → finalize. - Task input validation. -
-Agent result validation. - Correct orchestrator error classification. -
-Execution/correlation identifiers. - More unit and edge-case tests. -
-GitHub Actions CI for Python 3.11 and 3.12.
+1.  One model provider, without routing, budgets or cost limits.
+2.  `DONE` relies on tests the model wrote itself, with no independent
+    review or acceptance criteria.
+3.  The queue, pending retries and dead-letter queue are in memory and
+    are lost when the process stops.
+4.  The application runs a single worker in one process.
+5.  No agent timeout or cancellation.
+6.  Workspaces are separate directories, not sandboxes, and are never
+    cleaned up automatically. Generated tests run as the current user,
+    with file and network access.
+7.  No idempotency keys for external operations.
+8.  No structured logging, metrics or traces beyond execution records.
+9.  No API/UI, MCP Gateway, policy/approval engine or evaluation
+    framework.
 
-Proposed exception classes in `app/agents/errors.py`: - `AgentError` -
-`AgentNotFoundError` - `AgentValidationError` - `AgentExecutionError` -
-`InvalidAgentResultError`
+# 15. Agent contract and lifecycle (Day 2)
 
-Proposed `AgentContext` initially includes task ID, execution ID,
-correlation ID, metadata, and start timestamp.
+Implemented: typed agent exceptions, `AgentContext`, the initialize →
+validate → execute → finalize lifecycle, input and result validation,
+orchestrator error classification, execution and correlation IDs, and
+GitHub Actions CI. CI runs Python 3.12 only; 3.11 was also planned.
+
+`AgentContext` holds the task ID, execution ID, correlation ID,
+metadata, start timestamp and workspace path.
 
 ## 15.1 Day 2 code caveats to resolve
+
+Items 1 and 3 are resolved in the current code. Item 2 still applies:
+`AgentExecutionError` is defined and retryable, but nothing raises it.
 
 1.  Ensure `AgentValidationError` is imported and used consistently in
     `base.py`.
@@ -484,17 +480,13 @@ The roadmap is iterative; dates and durations are not locked.
 
 ## Phase 1 --- Foundation and hardening
 
--   Day 1: project skeleton, task contracts, registry, orchestrator,
-    placeholder agent, basic tests.
--   Day 2: agent contract, lifecycle, context, typed errors, stronger
-    validation, CI.
--   Day 3: registry metadata, capability discovery, registration
-    validation, versioning.
--   Day 4: workflow state machine and explicit handoffs.
--   Day 5: timeout, retry, idempotency, cancellation, recovery
-    semantics.
--   Day 6: structured events and execution history.
--   Day 7: review, docs, integration tests, architecture checkpoint.
+Days 1 to 8 are implemented; section 14.1 lists what each delivered.
+Still open from the original Phase 1 plan:
+
+-   Agent timeout and cancellation.
+-   Idempotency and recovery after a restart.
+-   Structured events.
+-   Explicit handoffs between agents.
 
 ## Phase 2 --- Real agent execution
 
@@ -503,7 +495,8 @@ The roadmap is iterative; dates and durations are not locked.
 -   Developer agent with real coding-tool integration.
 -   Tester and reviewer agents.
 -   Evidence-backed completion.
--   Controlled workspace execution.
+-   Controlled workspace execution (per-attempt directories are in place;
+    sandboxing is not).
 
 ## Phase 3 --- Shared intelligence and integrations
 
@@ -517,9 +510,10 @@ The roadmap is iterative; dates and durations are not locked.
 
 ## Phase 4 --- Enterprise reliability and governance
 
--   Persistent state.
--   Queue/concurrency.
--   Workspace isolation.
+-   Persistent state (execution records are in SQLite; the queue is not
+    persistent).
+-   Queue/concurrency (in-memory queue and single worker in place).
+-   Workspace isolation beyond separate directories.
 -   Secrets management.
 -   Audit trail.
 -   Approval workflows.
@@ -547,7 +541,7 @@ criteria and tests.
 
 The user's wider context indicates: - Agentic Software Engineering
 Factory --- reported as working by the user; this repository now
-contains the Day 1 foundation. - AI Knowledge Assistant --- reported as
+contains the foundation through Day 8. - AI Knowledge Assistant --- reported as
 working by the user. - MCP --- reported as working in the wider
 ecosystem.
 
@@ -621,7 +615,11 @@ provided.
   Workspace isolation     Open                    Threat model, execution
                                                   model, cost
 
-  Model providers/routing Open                    Quality, latency, cost,
+  Model provider          Claude (Anthropic),     Confirmed by the user;
+                          behind a swappable      other providers can be
+                          interface               added
+
+  Model routing           Open                    Quality, latency, cost,
                                                   privacy, capabilities
 
   MCP strategy            Open                    Server trust, tool
@@ -640,6 +638,9 @@ provided.
   UI approach             Open                    CLI/API first, then
                                                   web/IDE requirements
   -----------------------------------------------------------------------
+
+The current code uses a custom state machine, SQLite, an in-memory queue
+and local directories. These are working defaults, not locked choices.
 
 Choose technologies based on concrete requirements, not popularity.
 Record decisions when the user confirms them.
@@ -667,24 +668,18 @@ Record decisions when the user confirms them.
 
 # 22. Immediate next step
 
-Continue Day 2 in the existing repository:
+Prove and contain the developer agent (Phase 2):
 
-1.  Re-fetch current files from `main`.
-2.  Compare them with the Day 2 target in Section 15.
-3.  Implement incrementally.
-4.  Fix lifecycle cleanup and exception classification carefully.
-5.  Add exact exception and edge-case tests.
-6.  Run `pytest -v`.
-7.  Verify GitHub Actions.
-8.  Push changes.
-9.  Update this document with actual status and commit reference.
+1.  Run a first task against the live Claude API.
+2.  Run generated tests in a real sandbox, such as a container.
 
-Current milestone status: - **Day 1:** User reports implementation and
-GitHub push complete; repository files were inspected. - **Day 1
-tests:** Not independently verified during repository review. - **Day
-2:** Plan/code proposal shared; implementation and push not confirmed. -
-**Production integrations:** Planned, not implemented in the inspected
-Day 1 repository snapshot.
+Current milestone status:
+
+-   **Days 1 to 8 and pipeline wiring:** `TESTED`, covered by the pytest
+    suite, including end-to-end tests in `tests/test_pipeline.py`.
+-   **Real developer agent:** `TESTED` with a fake model and transport,
+    not yet against the live API.
+-   **Model gateway, MCP, approvals, API:** `PLANNED`.
 
 # 23. Instructions for future AI assistants
 
