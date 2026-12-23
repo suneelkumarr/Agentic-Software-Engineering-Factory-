@@ -1,5 +1,6 @@
 from app.agents.errors import (
     AgentNotFoundError,
+    AgentUnavailableError,
     AgentValidationError,
 )
 from app.agents.registry import AgentRegistry
@@ -43,7 +44,11 @@ class Orchestrator:
             record.output = result.output
             record.error = result.error
 
-        except (AgentNotFoundError, AgentValidationError) as exc:
+        except (
+            AgentNotFoundError,
+            AgentUnavailableError,
+            AgentValidationError,
+        ) as exc:
             record.status = TaskStatus.BLOCKED
             record.error = str(exc)
             record.error_type = type(exc).__name__
