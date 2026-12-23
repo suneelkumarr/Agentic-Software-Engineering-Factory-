@@ -92,6 +92,8 @@ class SandboxBackend(ABC):
 
     # Recorded with the test results.
     name: str
+    # Whether code is kept away from this machine and from other runs.
+    isolated: bool = False
 
     @abstractmethod
     def check_available(self) -> None:

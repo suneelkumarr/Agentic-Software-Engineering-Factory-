@@ -1,5 +1,6 @@
 import json
 import math
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -14,11 +15,11 @@ from app.sandbox import (
 )
 from app.verification.contracts import AcceptanceCase, AcceptanceSuite
 
-CASE_SECONDS = 10
+CASE_SECONDS = 15
+MAX_PARALLEL = 4
 OBSERVED_LIMIT = 500
 
 _PROBE = Path(__file__).with_name("probe.py")
-_REPORT = "observations.json"
 
 
 @dataclass(frozen=True)
@@ -56,9 +57,13 @@ class AcceptanceReport:
 class AcceptanceRunner:
     """Checks code against expectations that the code cannot see.
 
-    The sandbox only reports what each expression evaluated to. The comparison
+    Each case runs in a sandbox of its own, which holds that case and no other.
+    The code can therefore neither look up the other cases nor affect them. It
+    does see the case it is running, because it has to be called with it.
+
+    A sandbox only reports what its expression evaluated to. The comparison
     happens here, in the trusted process, and the expected values are never
-    sent. Generated code can falsify its own observations, but it cannot learn
+    sent. Generated code can falsify its own observation, but it cannot learn
     from the sandbox which falsification would pass.
 
     Easily guessed results, such as True, prove less than specific ones.
@@ -67,18 +72,29 @@ class AcceptanceRunner:
     def __init__(
         self,
         backend: SandboxBackend | None = None,
-        limits: SandboxLimits = SandboxLimits(),
-        case_seconds: float = CASE_SECONDS,
+        # The timeout is for one case and includes starting its sandbox.
+        limits: SandboxLimits = SandboxLimits(timeout_seconds=CASE_SECONDS),
+        max_parallel: int = MAX_PARALLEL,
     ):
+        if max_parallel < 1:
+            raise ValueError("max_parallel must be at least 1")
         self.backend = backend or create_sandbox_from_env()
         self.limits = limits
-        self.case_seconds = case_seconds
+        # Without isolation, cases that run at once could find each other.
+        self.max_parallel = max_parallel if self.backend.isolated else 1
 
     def check_available(self) -> None:
         """Raise SandboxUnavailableError when code cannot be run."""
         self.backend.check_available()
 
     def run(self, workspace: Path, suite: AcceptanceSuite) -> AcceptanceReport:
+        with ThreadPoolExecutor(self.max_parallel) as pool:
+            results = tuple(
+                pool.map(lambda case: self._run_case(workspace, case), suite.cases)
+            )
+        return AcceptanceReport(results, sandbox=self.backend.name)
+
+    def _run_case(self, workspace: Path, case: AcceptanceCase) -> CaseResult:
         def arguments(paths: SandboxPaths) -> list[str]:
             return [
                 "-B",
@@ -86,49 +102,41 @@ class AcceptanceRunner:
                 str(paths.scratch / _PROBE.name),
                 str(paths.scratch),
                 str(paths.workspace),
-                f"{self.case_seconds:g}",
             ]
 
-        # Built field by field, so that nothing else about a case leaks.
-        visible = [
-            {"setup": case.setup, "expression": case.expression}
-            for case in suite.cases
-        ]
+        # Built field by field, so that nothing else about the case leaks.
+        visible = {"setup": case.setup, "expression": case.expression}
         result = self.backend.run(
             workspace,
             SandboxCommand(
                 arguments=arguments,
-                report_name=_REPORT,
+                report_name="observation.json",
                 scratch_files={
                     _PROBE.name: _PROBE.read_text("utf-8"),
-                    "cases.json": json.dumps(visible),
+                    "case.json": json.dumps(visible),
                 },
                 env={"PYTHONIOENCODING": "utf-8"},
             ),
             self.limits,
         )
-        observations = _read_observations(result)
-        nothing = _missing_reason(result)
-        return AcceptanceReport(
-            results=tuple(
-                CaseResult(case, *_judge(case, observations.get(str(n)), nothing))
-                for n, case in enumerate(suite.cases)
-            ),
-            sandbox=self.backend.name,
+        return CaseResult(
+            case, *_judge(case, _read_observation(result), _missing_reason(result))
         )
 
 
-def _read_observations(result: SandboxResult) -> dict[str, Any]:
+def _read_observation(result: SandboxResult) -> Any:
+    # A process that did not end normally is not believed.
+    if result.exit_code != 0 or result.memory_limited:
+        return None
     try:
-        data = json.loads(result.report)
+        return json.loads(result.report)
     except (ValueError, RecursionError):
-        return {}
-    return data if isinstance(data, dict) else {}
+        return None
 
 
 def _missing_reason(result: SandboxResult) -> str:
     if result.timed_out:
-        return "nothing: the cases together exceeded the time limit"
+        return "nothing: the case ran too long"
     if result.output_limited:
         return "nothing: the code printed too much"
     if result.memory_limited:
@@ -157,8 +165,6 @@ def _judge(
         return False, _short(
             f"returned a {observation['unusable']}, which is not a JSON value"
         )
-    if "timed_out" in observation:
-        return False, "nothing: the case ran too long"
     return False, nothing
 
 

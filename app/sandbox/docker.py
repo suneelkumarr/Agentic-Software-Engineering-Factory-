@@ -69,6 +69,7 @@ class DockerBackend(SandboxBackend):
     """
 
     name = "docker"
+    isolated = True
 
     def __init__(
         self,
