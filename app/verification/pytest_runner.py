@@ -22,6 +22,13 @@ _RESULTS = "results.xml"
 
 @dataclass(frozen=True)
 class TestReport:
+    """What the generated tests reported about themselves.
+
+    The code under test runs in the same process as pytest and can falsify
+    this, so it guides the developer agent but is no evidence for the quality
+    gate. See AcceptanceRunner for that.
+    """
+
     # Tells pytest that this is not a test class.
     __test__ = False
 

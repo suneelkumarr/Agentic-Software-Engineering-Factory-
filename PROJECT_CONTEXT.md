@@ -352,7 +352,7 @@ a candidate, not selected or implemented.
 
 # 14. Current repository and implementation
 
-The code covers Day 1 through Day 8 of the build. A task runs end to end
+The code covers Day 1 through Day 10 of the build. A task runs end to end
 through the queue, worker, orchestrator, agent and workspace, and its
 artifacts and execution record are saved.
 
@@ -362,11 +362,12 @@ app/
 ├── pipeline.py        submit() and run_until_idle()
 ├── core/              settings
 ├── schemas/           task, context, result, record, agent manifest
-├── agents/            contract, typed errors, registry, developer agent
+├── agents/            contract, typed errors, registry, developer agent and
+│                      the requirements, tester, reviewer and security agents
 ├── models/            model interface, Claude adapter, fake for tests
 ├── sandbox/           runs untrusted code with limits: Docker and local
-├── verification/      runs the tests of generated code in a sandbox
-├── orchestrator/      runs one attempt and records it
+├── verification/      pytest and acceptance runners, contracts, quality gate
+├── orchestrator/      runs one attempt, with its checks, and records it
 ├── workflow/          status state machine
 ├── repositories/      execution records: SQLite and in-memory
 ├── queue/             in-memory task queue and dead-letter queue
@@ -396,6 +397,7 @@ order, which differs from the original plan for Days 5 to 7.
 -   Pipeline wiring: `app/main.py` connects all of the above.
 -   Real developer agent: model interface, Claude adapter, verification.
 -   Day 9: secure execution runtime (section 14.4).
+-   Day 10: independent verification and quality gate (section 14.5).
 
 ## 14.2 Runtime behavior
 
@@ -417,10 +419,13 @@ the reason too, so the same request is never repeated within an execution.
 An answer the provider interrupted counts as an outage. The agent writes
 through the workspace manager that the orchestrator puts in `AgentContext`.
 
--   `DONE`: the generated tests ran and passed.
--   `BLOCKED`: no model, workspace, sandbox or valid credentials.
--   `FAILED`: a refusal or no passing tests, which is not retried, or a
-    temporary provider outage, which is.
+The agent's own result is only a claim. The execution's status comes from
+the quality gate:
+
+-   `DONE`: the agent's tests passed and so did every independent check.
+-   `BLOCKED`: no verification agent, model, workspace, sandbox or valid credentials.
+-   `FAILED`: a refusal, no passing tests or a closed gate, which is not
+    retried, or a temporary provider outage, which is.
 
 **Important:** The Claude adapter is tested against a fake HTTP
 transport. No live call has been verified yet.
@@ -428,8 +433,9 @@ transport. No live call has been verified yet.
 ## 14.3 Known gaps
 
 1.  One model provider, without routing, budgets or cost limits.
-2.  `DONE` relies on tests the model wrote itself, with no independent
-    review or acceptance criteria.
+2.  The checking agents are models. They can miss defects, and by default
+    they use the same model as the developer agent. A wrong hidden case makes
+    correct code fail, and nothing disputes it automatically.
 3.  The queue, pending retries and dead-letter queue are in memory and
     are lost when the process stops.
 4.  The application runs a single worker in one process.
@@ -440,9 +446,9 @@ transport. No live call has been verified yet.
 9.  No API/UI, MCP Gateway, policy/approval engine or evaluation
     framework.
 
-10. The test results come from the process that ran the generated code,
-    so hostile code can forge them. The sandbox contains such code, but
-    does not make its results trustworthy.
+10. Hostile code can guess easy acceptance results, such as `True` or the
+    name of an exception, and can behave well only while it is tested. The
+    security review looks for the latter, without any guarantee.
 
 ## 14.4 Secure execution runtime (Day 9)
 
@@ -483,6 +489,36 @@ On Windows the local backend uses a job object to stop child processes. On
 POSIX it stops the process group, which a process can leave by starting its
 own session; in the Docker backend it cannot get away.
 
+## 14.5 Independent verification and quality gate (Day 10)
+
+`Orchestrator` runs every agent with the `code_implementation` capability
+through `VerifiedDelivery`: requirements, hidden acceptance cases, code, then
+the checks, then the gate. Without a delivery such an agent is BLOCKED. The
+README describes the steps and what each agent sees.
+
+Decisions:
+
+-   **The verdict is reached outside the sandbox.** Code shares a process with
+    whatever tests it there, so any verdict from inside can be forged. The
+    sandbox gets only expressions to evaluate and returns raw observations.
+    `AcceptanceRunner` compares them with expected values it never sent.
+    Cases that compare or assert inside the sandbox are rejected.
+-   **The developer agent's own tests are feedback, not evidence.** The gate
+    does not look at them.
+-   **The tester never sees code, and the developer never sees expected
+    results.** Both work from the same criteria and interface. A failed case is
+    reported with its input and what was observed, so that code cannot be
+    written to match the cases.
+-   **Reviewers report, the gate decides.** Reviewers return findings and one
+    verdict per criterion in a checked format. `QualityGate` applies fixed
+    rules. Missing, unusable or outdated evidence counts as failure; each check
+    names a hash of the code it saw.
+-   **Reviewed files are untrusted.** They are passed as JSON data, and the
+    prompts treat instructions inside them as a finding.
+-   Reviews run only after the acceptance cases pass, to avoid paying for the
+    review of code that must change anyway.
+-   Roles are found by capability. An agent that writes code cannot fill one.
+
 # 15. Agent contract and lifecycle (Day 2)
 
 Implemented: typed agent exceptions, `AgentContext`, the initialize →
@@ -491,7 +527,8 @@ orchestrator error classification, execution and correlation IDs, and
 GitHub Actions CI. CI runs Python 3.12 only; 3.11 was also planned.
 
 `AgentContext` holds the task ID, execution ID, correlation ID,
-metadata, start timestamp, workspace path and workspace manager.
+metadata, start timestamp, workspace path, workspace manager and the inputs that
+earlier steps hand to the agent.
 
 ## 15.1 Day 2 code caveats to resolve
 
@@ -541,8 +578,8 @@ Still open from the original Phase 1 plan:
 -   Planner and task decomposition.
 -   Architect and design artifacts.
 -   Developer agent with real coding-tool integration.
--   Tester and reviewer agents.
--   Evidence-backed completion.
+-   Requirements, tester, reviewer and security agents (in place).
+-   Evidence-backed completion (in place: the quality gate).
 -   Controlled workspace execution (in place: per-attempt directories and
     a Docker sandbox for generated tests).
 
@@ -719,7 +756,7 @@ Record decisions when the user confirms them.
 Prove and contain the developer agent (Phase 2):
 
 1.  Run a first task against the live Claude API.
-2.  Run generated tests in a real sandbox, such as a container.
+2.  Add a cost budget, since verification multiplies the model calls.
 
 Current milestone status:
 
@@ -727,6 +764,8 @@ Current milestone status:
     suite, including end-to-end tests in `tests/test_pipeline.py`.
 -   **Real developer agent:** `TESTED` with a fake model and transport,
     not yet against the live API.
+-   **Verification agents and quality gate:** `TESTED` with fake models and
+    the real sandbox, not yet against the live API.
 -   **Model gateway, MCP, approvals, API:** `PLANNED`.
 
 # 23. Instructions for future AI assistants

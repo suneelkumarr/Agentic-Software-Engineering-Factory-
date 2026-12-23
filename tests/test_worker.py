@@ -4,7 +4,6 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.agents.developer import DeveloperAgent
 from app.agents.errors import AgentValidationError
 from app.agents.registry import AgentRegistry
 from app.orchestrator.engine import Orchestrator
@@ -73,7 +72,7 @@ def test_worker_acknowledges_failed_execution():
 
 def test_worker_retries_with_backoff_then_moves_to_dead_letter():
 
-    class FailingAgent(DeveloperAgent):
+    class FailingAgent(CompletingAgent):
         def execute(self, task, context):
             raise RuntimeError("Transient execution failure")
 
@@ -131,7 +130,7 @@ def test_worker_retries_with_backoff_then_moves_to_dead_letter():
 
 def test_worker_does_not_retry_validation_error():
 
-    class RejectingAgent(DeveloperAgent):
+    class RejectingAgent(CompletingAgent):
         def validate(self, task, context):
             raise AgentValidationError("Invalid payload for agent")
 
@@ -164,7 +163,7 @@ def test_worker_does_not_retry_validation_error():
 
 def test_multi_worker_shares_attempt_count_and_retry_history():
 
-    class FailingAgent(DeveloperAgent):
+    class FailingAgent(CompletingAgent):
         def execute(self, task, context):
             raise RuntimeError("Transient error")
 
@@ -220,7 +219,7 @@ def test_retry_promotion_preserves_task_when_enqueue_fails():
 
     current_time = datetime(2026, 12, 23, 12, 0, 0, tzinfo=timezone.utc)
     registry = AgentRegistry()
-    registry.register(DeveloperAgent())
+    registry.register(CompletingAgent())
     orchestrator = Orchestrator(registry)
 
     queue = FailingEnqueueQueue(clock=lambda: current_time)
@@ -339,7 +338,7 @@ def test_worker_that_lost_its_lease_does_not_crash(first_run_fails):
 
 def create_reporting_worker(**result_fields):
 
-    class ReportingAgent(DeveloperAgent):
+    class ReportingAgent(CompletingAgent):
         def execute(self, task, context):
             return AgentResult(error="Reported by agent", **result_fields)
 
@@ -398,7 +397,7 @@ def test_task_requeued_from_dead_letter_gets_fresh_retries():
 
     runs = []
 
-    class FailingAgent(DeveloperAgent):
+    class FailingAgent(CompletingAgent):
         def execute(self, task, context):
             runs.append(task.attempt)
             raise RuntimeError("Transient error")

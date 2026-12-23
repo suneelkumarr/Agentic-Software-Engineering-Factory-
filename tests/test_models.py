@@ -211,3 +211,13 @@ def test_provider_selection():
     )
     with pytest.raises(ModelConfigurationError, match="Unknown"):
         create_model_from_env({"MODEL_PROVIDER": "other"})
+
+
+def test_checking_agents_can_use_another_model():
+    env = {"MODEL_PROVIDER": "anthropic", "MODEL_NAME": "writer"}
+    names = ("VERIFICATION_MODEL_NAME", "MODEL_NAME")
+
+    assert create_model_from_env(env, names)._model == "writer"
+    env["VERIFICATION_MODEL_NAME"] = "checker"
+    assert create_model_from_env(env, names)._model == "checker"
+    assert create_model_from_env(env)._model == "writer"

@@ -3,7 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from app.agents.developer import DeveloperAgent
 from app.agents.registry import AgentRegistry
 from app.orchestrator.engine import Orchestrator
 from app.schemas.task import AgentResult, TaskRequest, TaskStatus
@@ -13,6 +12,7 @@ from app.workspaces import (
     WorkspaceNotFoundError,
     WorkspaceSecurityError,
 )
+from tests.support import CompletingAgent
 
 
 def test_create_get_and_cleanup_workspace(tmp_path):
@@ -95,7 +95,7 @@ def test_invalid_execution_id_is_rejected(tmp_path, bad_id):
 
 
 def test_orchestrator_provisions_isolated_workspace_for_agent(tmp_path):
-    class ArtifactAgent(DeveloperAgent):
+    class ArtifactAgent(CompletingAgent):
         def execute(self, task, context):
             assert context.workspace_path is not None
             ws = Path(context.workspace_path)
@@ -124,7 +124,7 @@ def test_orchestrator_provisions_isolated_workspace_for_agent(tmp_path):
 
 def test_concurrent_executions_get_different_workspaces(tmp_path):
     registry = AgentRegistry()
-    registry.register(DeveloperAgent())
+    registry.register(CompletingAgent())
     manager = LocalWorkspaceManager(root_dir=tmp_path / "workspaces")
     orchestrator = Orchestrator(registry, workspace_manager=manager)
 
@@ -142,7 +142,7 @@ def test_concurrent_executions_get_different_workspaces(tmp_path):
 
 
 def test_workspace_retained_on_agent_failure(tmp_path):
-    class FailingAgent(DeveloperAgent):
+    class FailingAgent(CompletingAgent):
         def execute(self, task, context):
             assert context.workspace_path is not None
             (context.workspace_path / "debug.log").write_text(
@@ -166,7 +166,7 @@ def test_workspace_retained_on_agent_failure(tmp_path):
 
 def test_missing_agent_does_not_create_workspace(tmp_path):
     registry = AgentRegistry()
-    registry.register(DeveloperAgent())
+    registry.register(CompletingAgent())
     manager = LocalWorkspaceManager(root_dir=tmp_path / "workspaces")
     orchestrator = Orchestrator(registry, workspace_manager=manager)
 

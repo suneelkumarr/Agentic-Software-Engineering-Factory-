@@ -6,6 +6,7 @@ from app.agents.errors import (
 )
 from app.agents.registry import AgentRegistry
 from app.artifacts.manifest import ArtifactManifest
+from app.orchestrator.delivery import CODE_CAPABILITY, VerifiedDelivery
 from app.repositories.base import ExecutionRepository
 from app.repositories.in_memory import InMemoryExecutionRepository
 from app.schemas.task import (
@@ -32,12 +33,15 @@ class Orchestrator:
         registry: AgentRegistry,
         repository: ExecutionRepository | None = None,
         workspace_manager: WorkspaceManager | None = None,
+        delivery: VerifiedDelivery | None = None,
     ):
+        """Without a delivery, agents that write code are BLOCKED."""
         self.registry = registry
         self.repository = (
             repository or InMemoryExecutionRepository()
         )
         self.workspace_manager = workspace_manager
+        self.delivery = delivery
 
     def execute(self, task: TaskRequest) -> ExecutionRecord:
 
@@ -79,6 +83,12 @@ class Orchestrator:
 
         try:
             agent = self.registry.get(task.agent_name)
+            writes_code = CODE_CAPABILITY in agent.manifest.capabilities
+            if writes_code and self.delivery is None:
+                raise AgentUnavailableError(
+                    f"Agent '{agent.name}' writes code, and no independent "
+                    "verification is configured to check it"
+                )
 
             if self.workspace_manager is not None:
                 workspace = self.workspace_manager.create_workspace(
@@ -93,7 +103,10 @@ class Orchestrator:
                 "Agent resolved; execution started",
             )
 
-            result = agent.run(task, context)
+            if writes_code:
+                result = self.delivery.run(agent, task, context)
+            else:
+                result = agent.run(task, context)
 
             record.output = result.output
             record.error = result.error
