@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -64,7 +65,7 @@ def test_resolve_path_blocks_traversal_and_absolute_paths(tmp_path, bad_path):
         manager.resolve_path("execution-001", bad_path)
 
 
-@pytest.mark.parametrize("bad_id", ["../escape", "a/b", "a\\b", ""])
+@pytest.mark.parametrize("bad_id", [".", "..", "../escape", "a/b", "a\\b", ""])
 def test_invalid_execution_id_is_rejected(tmp_path, bad_id):
     manager = LocalWorkspaceManager(root_dir=tmp_path / "workspaces")
 
@@ -73,6 +74,8 @@ def test_invalid_execution_id_is_rejected(tmp_path, bad_id):
 
     with pytest.raises((WorkspaceSecurityError, ValueError)):
         manager.cleanup_workspace(bad_id)
+
+    assert manager.root_dir.exists()
 
 
 def test_orchestrator_provisions_isolated_workspace_for_agent(tmp_path):
@@ -101,3 +104,75 @@ def test_orchestrator_provisions_isolated_workspace_for_agent(tmp_path):
     ) == "generated code"
     assert len(result.artifacts) == 1
     assert result.artifacts[0]["path"] == "output.txt"
+
+
+def test_concurrent_executions_get_different_workspaces(tmp_path):
+    registry = AgentRegistry()
+    registry.register(DeveloperAgent())
+    manager = LocalWorkspaceManager(root_dir=tmp_path / "workspaces")
+    orchestrator = Orchestrator(registry, workspace_manager=manager)
+
+    def run_task(idx: int):
+        return orchestrator.execute(TaskRequest(f"Task {idx}", "developer"))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        r1, r2 = list(pool.map(run_task, [1, 2]))
+
+    assert r1.workspace_path is not None
+    assert r2.workspace_path is not None
+    assert r1.workspace_path != r2.workspace_path
+    assert Path(r1.workspace_path).is_dir()
+    assert Path(r2.workspace_path).is_dir()
+
+
+def test_workspace_retained_on_agent_failure(tmp_path):
+    class FailingAgent(DeveloperAgent):
+        def execute(self, task, context):
+            assert context.workspace_path is not None
+            (context.workspace_path / "debug.log").write_text(
+                "partial work", encoding="utf-8"
+            )
+            raise RuntimeError("Agent crashed")
+
+    registry = AgentRegistry()
+    registry.register(FailingAgent())
+    manager = LocalWorkspaceManager(root_dir=tmp_path / "workspaces")
+    orchestrator = Orchestrator(registry, workspace_manager=manager)
+
+    result = orchestrator.execute(TaskRequest("Fail after write", "developer"))
+
+    assert result.status == TaskStatus.FAILED
+    assert result.workspace_path is not None
+    ws = Path(result.workspace_path)
+    assert ws.is_dir()
+    assert (ws / "debug.log").read_text(encoding="utf-8") == "partial work"
+
+
+def test_missing_agent_does_not_create_workspace(tmp_path):
+    registry = AgentRegistry()
+    registry.register(DeveloperAgent())
+    manager = LocalWorkspaceManager(root_dir=tmp_path / "workspaces")
+    orchestrator = Orchestrator(registry, workspace_manager=manager)
+
+    result = orchestrator.execute(TaskRequest("Unknown agent", "security"))
+
+    assert result.status == TaskStatus.BLOCKED
+    assert result.workspace_path is None
+    assert list(manager.root_dir.iterdir()) == []
+
+
+def test_symlink_pointing_outside_workspace_is_rejected(tmp_path):
+    outside_file = tmp_path / "secret.txt"
+    outside_file.write_text("top-secret", encoding="utf-8")
+
+    manager = LocalWorkspaceManager(root_dir=tmp_path / "workspaces")
+    ws = manager.create_workspace("execution-sym")
+    link_path = ws / "leak.txt"
+
+    try:
+        link_path.symlink_to(outside_file)
+    except OSError:
+        pytest.skip("Symlink creation requires elevated privileges on this host")
+
+    with pytest.raises(WorkspaceSecurityError):
+        manager.resolve_path("execution-sym", "leak.txt")

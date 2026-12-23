@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from app.schemas.task import utc_now
+from app.workspaces.errors import WorkspaceSecurityError
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -91,8 +92,26 @@ class ArtifactManifest:
         entries: list[ArtifactEntry] = []
 
         for file_path in sorted(root.rglob("*")):
+            if file_path.is_symlink():
+                resolved_target = file_path.resolve()
+                try:
+                    resolved_target.relative_to(root)
+                except ValueError as exc:
+                    raise WorkspaceSecurityError(
+                        f"Symlink escapes workspace boundary: {file_path}"
+                    ) from exc
+
             if not file_path.is_file():
                 continue
+
+            resolved_file = file_path.resolve()
+            try:
+                resolved_file.relative_to(root)
+            except ValueError as exc:
+                raise WorkspaceSecurityError(
+                    f"Artifact resolves outside workspace boundary: {file_path}"
+                ) from exc
+
             rel = file_path.relative_to(root).as_posix()
             if file_path.name in excluded or rel in excluded:
                 continue
@@ -121,11 +140,27 @@ class ArtifactManifest:
         }
 
     def save(self, manifest_path: str | Path | None = None) -> Path:
-        target = (
-            Path(manifest_path)
-            if manifest_path is not None
-            else Path(self.workspace_path) / "artifact_manifest.json"
-        )
+        root = Path(self.workspace_path).resolve()
+        if manifest_path is None:
+            target = root / "artifact_manifest.json"
+        else:
+            candidate = Path(manifest_path)
+            target = (
+                candidate if candidate.is_absolute() else (root / candidate)
+            ).resolve()
+
+        try:
+            target.relative_to(root)
+        except ValueError as exc:
+            raise WorkspaceSecurityError(
+                f"Manifest path escapes workspace boundary: {manifest_path}"
+            ) from exc
+
+        if target.is_symlink():
+            raise WorkspaceSecurityError(
+                f"Manifest path cannot be a symlink: {target}"
+            )
+
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(
             json.dumps(self.to_dict(), indent=2),

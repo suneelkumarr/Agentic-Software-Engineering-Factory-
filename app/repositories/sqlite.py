@@ -46,9 +46,26 @@ class SQLiteExecutionRepository(ExecutionRepository):
                     output TEXT NOT NULL,
                     error TEXT,
                     error_type TEXT,
-                    state_history TEXT NOT NULL
+                    state_history TEXT NOT NULL,
+                    workspace_path TEXT,
+                    artifacts TEXT NOT NULL DEFAULT '[]'
                 )
             """)
+
+            existing_columns = {
+                row["name"]
+                for row in connection.execute(
+                    "PRAGMA table_info(execution_records)"
+                ).fetchall()
+            }
+            if "workspace_path" not in existing_columns:
+                connection.execute(
+                    "ALTER TABLE execution_records ADD COLUMN workspace_path TEXT"
+                )
+            if "artifacts" not in existing_columns:
+                connection.execute(
+                    "ALTER TABLE execution_records ADD COLUMN artifacts TEXT NOT NULL DEFAULT '[]'"
+                )
 
             connection.execute("""
                 CREATE INDEX IF NOT EXISTS
@@ -82,6 +99,8 @@ class SQLiteExecutionRepository(ExecutionRepository):
                 record.error,
                 record.error_type,
                 json.dumps(record.state_history),
+                record.workspace_path,
+                json.dumps(record.artifacts),
             )
         except (TypeError, ValueError, AttributeError) as exc:
             raise RepositorySerializationError(
@@ -110,6 +129,8 @@ class SQLiteExecutionRepository(ExecutionRepository):
             error=row["error"],
             error_type=row["error_type"],
             state_history=json.loads(row["state_history"]),
+            workspace_path=row["workspace_path"],
+            artifacts=json.loads(row["artifacts"]),
         )
 
     def create(self, record: ExecutionRecord) -> None:
@@ -131,9 +152,11 @@ class SQLiteExecutionRepository(ExecutionRepository):
                         output,
                         error,
                         error_type,
-                        state_history
+                        state_history,
+                        workspace_path,
+                        artifacts
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, values)
 
         except sqlite3.IntegrityError as exc:
@@ -159,7 +182,9 @@ class SQLiteExecutionRepository(ExecutionRepository):
                     output = ?,
                     error = ?,
                     error_type = ?,
-                    state_history = ?
+                    state_history = ?,
+                    workspace_path = ?,
+                    artifacts = ?
                 WHERE execution_id = ?
             """, values[1:] + (values[0],))
 

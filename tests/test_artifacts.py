@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from app.artifacts import ArtifactEntry, ArtifactManifest
-from app.workspaces import LocalWorkspaceManager
+from app.workspaces import LocalWorkspaceManager, WorkspaceSecurityError
 
 
 def test_collect_from_workspace_records_hashes_and_sizes(tmp_path):
@@ -73,3 +73,32 @@ def test_artifact_metadata_validation():
             workspace_path="/tmp/ws",
             artifacts=["not-an-entry"],  # type: ignore[list-item]
         )
+
+
+def test_manifest_save_rejects_path_outside_workspace(tmp_path):
+    manager = LocalWorkspaceManager(root_dir=tmp_path / "workspaces")
+    ws = manager.create_workspace("execution-003")
+    manifest = ArtifactManifest.collect_from_workspace("execution-003", ws)
+
+    with pytest.raises(WorkspaceSecurityError):
+        manifest.save(tmp_path / "outside_manifest.json")
+
+    with pytest.raises(WorkspaceSecurityError):
+        manifest.save("../outside_manifest.json")
+
+
+def test_collect_from_workspace_rejects_escaping_symlink(tmp_path):
+    outside_file = tmp_path / "secret.txt"
+    outside_file.write_text("top-secret", encoding="utf-8")
+
+    manager = LocalWorkspaceManager(root_dir=tmp_path / "workspaces")
+    ws = manager.create_workspace("execution-sym")
+    link_path = ws / "leak.txt"
+
+    try:
+        link_path.symlink_to(outside_file)
+    except OSError:
+        pytest.skip("Symlink creation requires elevated privileges on this host")
+
+    with pytest.raises(WorkspaceSecurityError):
+        ArtifactManifest.collect_from_workspace("execution-sym", ws)

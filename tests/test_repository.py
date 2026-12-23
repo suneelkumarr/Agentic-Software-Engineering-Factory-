@@ -121,7 +121,17 @@ def test_sqlite_persists_after_repository_restart(tmp_path):
     database_path = str(tmp_path / "persistent.db")
 
     first_repository = SQLiteExecutionRepository(database_path)
-    first_repository.create(make_record())
+    record = make_record()
+    record.workspace_path = str(tmp_path / "workspaces" / "execution-001")
+    record.artifacts = [
+        {
+            "path": "main.py",
+            "size_bytes": 12,
+            "sha256": "a" * 64,
+            "artifact_type": "file",
+        }
+    ]
+    first_repository.create(record)
 
     # Simulate application restart with a new repository instance.
     second_repository = SQLiteExecutionRepository(database_path)
@@ -131,3 +141,5 @@ def test_sqlite_persists_after_repository_restart(tmp_path):
     assert stored is not None
     assert stored.execution_id == "execution-001"
     assert stored.status == TaskStatus.PENDING
+    assert stored.workspace_path == record.workspace_path
+    assert stored.artifacts == record.artifacts

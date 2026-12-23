@@ -63,15 +63,6 @@ class TaskRequest:
         self.agent_name = self.agent_name.strip().lower()
 
 @dataclass
-class AgentContext:
-    task_id: str
-    execution_id: str = field(default_factory=lambda: str(uuid4()))
-    correlation_id: str = field(default_factory=lambda: str(uuid4()))
-    metadata: dict[str, Any] = field(default_factory=dict)
-    started_at: datetime = field(default_factory=utc_now)
-    workspace_path: str | None = None
-
-@dataclass
 class AgentResult:
     status: TaskStatus
     output: dict[str, Any] = field(default_factory=dict)

@@ -77,7 +77,7 @@ class Orchestrator:
                 workspace = self.workspace_manager.create_workspace(
                     context.execution_id
                 )
-                context.workspace_path = str(workspace)
+                context.workspace_path = workspace
                 record.workspace_path = str(workspace)
 
             transition(
