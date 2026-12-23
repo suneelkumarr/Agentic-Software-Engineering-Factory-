@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from threading import Lock
 
-from app.queue.errors import TaskNotFoundError
+from app.queue.errors import DuplicateTaskError, TaskNotFoundError
 from app.schemas.task import TaskRequest, utc_now
 
 
@@ -28,6 +28,7 @@ class DeadLetterQueue:
         reason: str,
         attempts: int = 1,
         error_type: str | None = None,
+        allow_overwrite: bool = False,
     ) -> DeadLetterEntry:
         if not isinstance(task, TaskRequest):
             raise TypeError("task must be a TaskRequest instance")
@@ -46,6 +47,10 @@ class DeadLetterQueue:
             error_type=error_type,
         )
         with self._lock:
+            if not allow_overwrite and task.task_id in self._entries:
+                raise DuplicateTaskError(
+                    f"Task already in dead-letter queue: {task.task_id}"
+                )
             self._entries[task.task_id] = entry
         return entry
 

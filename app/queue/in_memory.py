@@ -103,7 +103,7 @@ class InMemoryTaskQueue(TaskQueue):
 
             self._pending.append(task)
             self._known_ids.add(task.task_id)
-            self._attempts.setdefault(task.task_id, 0)
+            self._attempts.setdefault(task.task_id, task.attempt)
 
     def dequeue(self) -> TaskRequest:
         with self._lock:
@@ -119,9 +119,12 @@ class InMemoryTaskQueue(TaskQueue):
             task = self._pending.popleft()
             self._in_flight[task.task_id] = task
             self._in_flight_since[task.task_id] = self._clock()
-            self._attempts[task.task_id] = (
-                self._attempts.get(task.task_id, 0) + 1
-            )
+            next_attempt = max(
+                self._attempts.get(task.task_id, 0),
+                task.attempt,
+            ) + 1
+            self._attempts[task.task_id] = next_attempt
+            task.attempt = next_attempt
 
             return task
 

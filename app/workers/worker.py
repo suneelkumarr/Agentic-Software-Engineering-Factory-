@@ -4,10 +4,10 @@ from typing import Callable
 from app.orchestrator.engine import Orchestrator
 from app.queue.base import TaskQueue
 from app.queue.dead_letter import DeadLetterQueue
-from app.queue.errors import QueueEmptyError
+from app.queue.errors import DuplicateTaskError, QueueEmptyError
 from app.retry.policy import RetryPolicy
 from app.retry.scheduler import RetryScheduler
-from app.schemas.task import ExecutionRecord, TaskStatus, utc_now
+from app.schemas.task import ExecutionRecord, TaskRequest, TaskStatus, utc_now
 
 
 class Worker:
@@ -38,18 +38,59 @@ class Worker:
             or DeadLetterQueue()
         )
         self._clock = clock
-        self._attempt_counts: dict[str, int] = {}
-
-    def get_attempts(self, task_id: str) -> int:
-        return self._attempt_counts.get(task_id, 0)
 
     def promote_ready_retries(self, now: datetime | None = None) -> int:
-        ready_entries = self.retry_scheduler.pop_ready(
+        claimed_entries = self.retry_scheduler.claim_ready(
             now=now or self._clock()
         )
-        for entry in ready_entries:
-            self.queue.enqueue(entry.task)
-        return len(ready_entries)
+        promoted = 0
+
+        for entry in claimed_entries:
+            try:
+                self.queue.enqueue(entry.task)
+                self.retry_scheduler.confirm_promoted(entry.task.task_id)
+                promoted += 1
+            except DuplicateTaskError:
+                # Task is already queued; clear the claim.
+                self.retry_scheduler.confirm_promoted(entry.task.task_id)
+            except Exception:
+                # Preserve the retry entry if enqueue fails.
+                self.retry_scheduler.release_claimed(entry.task.task_id)
+                raise
+
+        return promoted
+
+    def _handle_failure(
+        self,
+        task: TaskRequest,
+        attempt: int,
+        status: TaskStatus,
+        reason: str | None,
+        error_type: str | None,
+        now: datetime,
+    ) -> None:
+        if self.retry_policy.should_retry(
+            attempt=attempt,
+            status=status,
+            error_type=error_type,
+        ):
+            entry = self.retry_scheduler.schedule(
+                task=task,
+                attempt=attempt,
+                reason=reason,
+                error_type=error_type,
+                status=status,
+                now=now,
+            )
+            task.retry_history.append(entry.to_dict())
+            return
+
+        self.dead_letter_queue.add(
+            task=task,
+            reason=reason or f"Task ended with status {status.value}",
+            attempts=attempt,
+            error_type=error_type,
+        )
 
     def process_one(
         self,
@@ -63,42 +104,35 @@ class Worker:
         except QueueEmptyError:
             return None
 
-        attempt = self._attempt_counts.get(task.task_id, 0) + 1
-        self._attempt_counts[task.task_id] = attempt
+        if task.attempt < 1:
+            task.attempt = 1
+        attempt = task.attempt
 
         try:
             result = self.orchestrator.execute(task)
-        except Exception:
-            # Dispatch failed unexpectedly; return task to queue.
-            self.queue.reject(task.task_id)
+        except Exception as exc:
+            self.queue.acknowledge(task.task_id)
+            self._handle_failure(
+                task=task,
+                attempt=attempt,
+                status=TaskStatus.FAILED,
+                reason=str(exc),
+                error_type=type(exc).__name__,
+                now=current_time,
+            )
             raise
 
         self.queue.acknowledge(task.task_id)
 
         if result.status in {TaskStatus.DONE, TaskStatus.NO_OP}:
-            self._attempt_counts.pop(task.task_id, None)
             return result
 
-        if self.retry_policy.should_retry(
+        self._handle_failure(
+            task=task,
             attempt=attempt,
             status=result.status,
+            reason=result.error,
             error_type=result.error_type,
-        ):
-            self.retry_scheduler.schedule(
-                task=task,
-                attempt=attempt,
-                reason=result.error,
-                error_type=result.error_type,
-                status=result.status,
-                now=current_time,
-            )
-            return result
-
-        self._attempt_counts.pop(task.task_id, None)
-        self.dead_letter_queue.add(
-            task=task,
-            reason=result.error or f"Task ended with status {result.status.value}",
-            attempts=attempt,
-            error_type=result.error_type,
+            now=current_time,
         )
         return result

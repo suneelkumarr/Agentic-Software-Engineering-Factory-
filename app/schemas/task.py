@@ -21,6 +21,8 @@ class TaskRequest:
     agent_name: str
     metadata: dict[str, Any] = field(default_factory=dict)
     task_id: str = field(default_factory=lambda: str(uuid4()))
+    attempt: int = 0
+    retry_history: list[dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self):
         if not isinstance(self.description, str):
@@ -37,6 +39,15 @@ class TaskRequest:
 
         if not isinstance(self.metadata, dict):
             raise TypeError("metadata must be a dictionary")
+
+        if not isinstance(self.attempt, int) or isinstance(self.attempt, bool):
+            raise TypeError("attempt must be an integer")
+
+        if self.attempt < 0:
+            raise ValueError("attempt cannot be negative")
+
+        if not isinstance(self.retry_history, list):
+            raise TypeError("retry_history must be a list")
 
         self.description = self.description.strip()
         self.agent_name = self.agent_name.strip().lower()

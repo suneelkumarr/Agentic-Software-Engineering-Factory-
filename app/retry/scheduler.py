@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from threading import Lock
 
 from app.retry.policy import RetryPolicy
 from app.schemas.task import TaskRequest, TaskStatus, utc_now
@@ -11,16 +12,29 @@ class RetryEntry:
     attempt: int
     scheduled_at: datetime
     ready_at: datetime
+    delay_seconds: float
     reason: str | None = None
     error_type: str | None = None
 
+    def to_dict(self) -> dict:
+        return {
+            "attempt": self.attempt,
+            "scheduled_at": self.scheduled_at.isoformat(),
+            "ready_at": self.ready_at.isoformat(),
+            "delay_seconds": self.delay_seconds,
+            "reason": self.reason,
+            "error_type": self.error_type,
+        }
+
 
 class RetryScheduler:
-    """Tracks delayed task retries according to a RetryPolicy."""
+    """Thread-safe delayed retry scheduler with atomic claim semantics."""
 
     def __init__(self, policy: RetryPolicy | None = None) -> None:
         self.policy = policy or RetryPolicy()
         self._entries: list[RetryEntry] = []
+        self._claimed: dict[str, RetryEntry] = {}
+        self._lock = Lock()
 
     def schedule(
         self,
@@ -49,29 +63,63 @@ class RetryScheduler:
             attempt=attempt,
             scheduled_at=current_time,
             ready_at=current_time + timedelta(seconds=delay),
+            delay_seconds=delay,
             reason=reason,
             error_type=error_type,
         )
-        self._entries.append(entry)
+        with self._lock:
+            self._entries.append(entry)
         return entry
 
-    def pop_ready(self, now: datetime | None = None) -> list[RetryEntry]:
+    def claim_ready(self, now: datetime | None = None) -> list[RetryEntry]:
+        """Atomically claim ready retries; caller must confirm or release."""
         current_time = now or utc_now()
         ready: list[RetryEntry] = []
         remaining: list[RetryEntry] = []
 
-        for entry in self._entries:
-            if entry.ready_at <= current_time:
-                ready.append(entry)
-            else:
-                remaining.append(entry)
+        with self._lock:
+            for entry in self._entries:
+                if (
+                    entry.ready_at <= current_time
+                    and entry.task.task_id not in self._claimed
+                ):
+                    ready.append(entry)
+                else:
+                    remaining.append(entry)
 
-        self._entries = remaining
-        ready.sort(key=lambda item: item.ready_at)
+            self._entries = remaining
+            ready.sort(key=lambda item: item.ready_at)
+            for entry in ready:
+                self._claimed[entry.task.task_id] = entry
+
+        return ready
+
+    def confirm_promoted(self, task_id: str) -> None:
+        """Finalize a claimed retry after it has been safely enqueued."""
+        with self._lock:
+            self._claimed.pop(task_id, None)
+
+    def release_claimed(self, task_id: str) -> None:
+        """Return a claimed retry to pending if enqueue failed."""
+        with self._lock:
+            entry = self._claimed.pop(task_id, None)
+            if entry is not None:
+                self._entries.append(entry)
+
+    def pop_ready(self, now: datetime | None = None) -> list[RetryEntry]:
+        ready = self.claim_ready(now=now)
+        for entry in ready:
+            self.confirm_promoted(entry.task.task_id)
         return ready
 
     def pending_count(self) -> int:
-        return len(self._entries)
+        with self._lock:
+            return len(self._entries)
+
+    def claimed_count(self) -> int:
+        with self._lock:
+            return len(self._claimed)
 
     def list_pending(self) -> tuple[RetryEntry, ...]:
-        return tuple(self._entries)
+        with self._lock:
+            return tuple(self._entries)

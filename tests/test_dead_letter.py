@@ -1,7 +1,7 @@
 import pytest
 
 from app.queue.dead_letter import DeadLetterQueue
-from app.queue.errors import TaskNotFoundError
+from app.queue.errors import DuplicateTaskError, TaskNotFoundError
 from app.queue.in_memory import InMemoryTaskQueue
 from app.schemas.task import TaskRequest
 
@@ -75,3 +75,16 @@ def test_in_memory_queue_moves_rejected_task_to_dead_letter():
     requeued = queue.dead_letter_queue.requeue(task.task_id)
     queue.enqueue(requeued)
     assert queue.size() == 1
+
+
+def test_dead_letter_queue_rejects_duplicate_by_default():
+    dlq = DeadLetterQueue()
+    task = TaskRequest("Dup task", "developer")
+
+    dlq.add(task, reason="First failure")
+
+    with pytest.raises(DuplicateTaskError):
+        dlq.add(task, reason="Second failure")
+
+    overwritten = dlq.add(task, reason="Second failure", allow_overwrite=True)
+    assert overwritten.reason == "Second failure"

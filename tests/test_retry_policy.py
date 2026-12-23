@@ -42,6 +42,13 @@ def test_retry_policy_classifies_retryable_and_permanent_errors():
     assert policy.should_retry(1, TaskStatus.FAILED, "AgentUnavailableError") is False
     assert policy.should_retry(1, TaskStatus.DONE) is False
 
+    # Unknown error types fail closed by default
+    assert policy.should_retry(1, TaskStatus.FAILED, "UnknownFatalError") is False
+    assert policy.should_retry(1, TaskStatus.FAILED, None) is False
+
+    permissive = RetryPolicy(max_attempts=3, fail_closed_on_unknown_error=False)
+    assert permissive.should_retry(1, TaskStatus.FAILED, "UnknownFatalError") is True
+
 
 def test_retry_policy_validates_parameters():
     with pytest.raises(ValueError):

@@ -155,3 +155,92 @@ def test_worker_does_not_retry_validation_error():
     assert dlq_entry is not None
     assert dlq_entry.attempts == 1
     assert dlq_entry.error_type == "AgentValidationError"
+
+
+def test_multi_worker_shares_attempt_count_and_retry_history():
+
+    class FailingAgent(DeveloperAgent):
+        def execute(self, task, context):
+            raise RuntimeError("Transient error")
+
+    current_time = datetime(2026, 12, 23, 12, 0, 0, tzinfo=timezone.utc)
+    registry = AgentRegistry()
+    registry.register(FailingAgent())
+    orchestrator = Orchestrator(registry)
+
+    queue = InMemoryTaskQueue(clock=lambda: current_time)
+    worker_a = Worker(
+        worker_id="worker-a",
+        queue=queue,
+        orchestrator=orchestrator,
+        clock=lambda: current_time,
+    )
+    worker_b = Worker(
+        worker_id="worker-b",
+        queue=queue,
+        orchestrator=orchestrator,
+        retry_scheduler=worker_a.retry_scheduler,
+        dead_letter_queue=worker_a.dead_letter_queue,
+        clock=lambda: current_time,
+    )
+
+    task = TaskRequest("Distributed task", "developer")
+    queue.enqueue(task)
+
+    # Worker A runs attempt 1 -> fails -> scheduled for +5s
+    worker_a.process_one()
+    assert task.attempt == 1
+    assert len(task.retry_history) == 1
+
+    # Worker B takes over after 5s -> runs attempt 2 -> fails -> scheduled for +10s
+    current_time += timedelta(seconds=5)
+    worker_b.process_one()
+    assert task.attempt == 2
+    assert len(task.retry_history) == 2
+
+    # Worker B runs attempt 3 after +10s -> exhausted -> DLQ
+    current_time += timedelta(seconds=10)
+    worker_b.process_one()
+    assert task.attempt == 3
+    dlq_entry = worker_b.dead_letter_queue.get(task.task_id)
+    assert dlq_entry is not None
+    assert dlq_entry.attempts == 3
+
+
+def test_retry_promotion_preserves_task_when_enqueue_fails():
+
+    class FailingEnqueueQueue(InMemoryTaskQueue):
+        def enqueue(self, task):
+            raise OSError("Queue unavailable")
+
+    current_time = datetime(2026, 12, 23, 12, 0, 0, tzinfo=timezone.utc)
+    registry = AgentRegistry()
+    registry.register(DeveloperAgent())
+    orchestrator = Orchestrator(registry)
+
+    queue = FailingEnqueueQueue(clock=lambda: current_time)
+    worker = Worker(
+        worker_id="worker-001",
+        queue=queue,
+        orchestrator=orchestrator,
+        clock=lambda: current_time,
+    )
+
+    task = TaskRequest("Retry task", "developer")
+    worker.retry_scheduler.schedule(
+        task,
+        attempt=1,
+        status=TaskStatus.FAILED,
+        error_type="RuntimeError",
+        now=current_time,
+    )
+
+    current_time += timedelta(seconds=5)
+    try:
+        worker.promote_ready_retries(now=current_time)
+        assert False, "Expected OSError"
+    except OSError:
+        pass
+
+    assert worker.retry_scheduler.pending_count() == 1
+    assert worker.retry_scheduler.claimed_count() == 0
