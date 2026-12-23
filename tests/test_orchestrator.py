@@ -9,11 +9,12 @@ from app.repositories import (
     SQLiteExecutionRepository,
 )
 from app.schemas.task import AgentResult, TaskRequest, TaskStatus
+from tests.support import CompletingAgent
 
 def create_orchestrator():
 
     registry = AgentRegistry()
-    registry.register(DeveloperAgent())
+    registry.register(CompletingAgent())
 
     return Orchestrator(registry)
 
@@ -132,7 +133,7 @@ def test_failed_agent_has_running_to_failed_history():
 def test_orchestrator_persists_execution_in_memory():
 
     registry = AgentRegistry()
-    registry.register(DeveloperAgent())
+    registry.register(CompletingAgent())
     repository = InMemoryExecutionRepository()
 
     orchestrator = Orchestrator(registry, repository=repository)
@@ -247,7 +248,7 @@ def test_cleanup_failure_keeps_returned_failure(status):
 
 def test_cleanup_failure_after_success_is_recorded():
 
-    class BrokenCleanupAgent(DeveloperAgent):
+    class BrokenCleanupAgent(CompletingAgent):
 
         def finalize(self, context):
             raise RuntimeError("Cleanup broke")

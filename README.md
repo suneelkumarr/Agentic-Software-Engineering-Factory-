@@ -3,12 +3,14 @@
 A modular Python platform for orchestrating specialist AI agents
 across software engineering workflows.
 
-The pipeline runs end to end, but the only agent is a placeholder: it
-writes a short summary file and does not generate code yet.
+The pipeline runs end to end. Its developer agent asks Claude for Python code,
+writes it to an isolated workspace and runs its tests. A task is `DONE` only
+when those tests pass.
 
 ## Setup
 
-Requires Python 3.11 or later. The only dependency is pytest.
+Requires Python 3.11 or later. The dependencies are pytest and the
+Anthropic SDK.
 
 ```
 python -m venv .venv
@@ -16,7 +18,17 @@ source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-Run the sample task:
+Choose the model for the developer agent. Without one, its tasks are `BLOCKED`.
+
+```
+export MODEL_PROVIDER=anthropic
+export ANTHROPIC_API_KEY=...   # your own key; never commit it
+```
+
+`MODEL_NAME` is optional and defaults to `claude-opus-5-6`. The app reads these
+from the environment and does not load a `.env` file.
+
+Run the sample task, which makes paid model calls:
 
 ```
 python -m app.main
@@ -87,6 +99,8 @@ Workspaces are not deleted automatically.
 | `app/main.py` | Builds the application and runs the sample task |
 | `app/pipeline.py` | Submits tasks and runs the worker until idle |
 | `app/agents` | Agent contract, registry and the developer agent |
+| `app/models` | Model interface, Claude adapter and a fake for tests |
+| `app/verification` | Runs the tests of generated code |
 | `app/orchestrator` | Runs one attempt and records the outcome |
 | `app/workflow` | Allowed status transitions |
 | `app/queue` | In-memory task queue and dead-letter queue |
@@ -98,12 +112,15 @@ Workspaces are not deleted automatically.
 
 ## Current limitations
 
-- The developer agent is a placeholder with no model behind it.
+- The developer agent writes Python only, using the standard library.
+- `DONE` means the generated tests passed. The model writes those tests too, so
+  review them.
 - The queue, pending retries and dead-letter queue are in memory, so they are
   lost when the process stops. Execution records are kept.
 - The application runs one worker in one process.
-- A workspace is a separate directory, not a security sandbox.
-- There is no API, model gateway, MCP integration or multi-agent planning.
+- A workspace is a separate directory, not a security sandbox. Generated tests
+  run as your user, with your file and network access.
+- There is no API, model routing or budgets, MCP integration or multi-agent planning.
 
 See [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) for the design, decisions and
 roadmap.

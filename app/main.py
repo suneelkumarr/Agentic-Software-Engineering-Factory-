@@ -7,6 +7,7 @@ from app.agents.base import BaseAgent
 from app.agents.developer import DeveloperAgent
 from app.agents.registry import AgentRegistry
 from app.core.config import settings
+from app.models import create_model_from_env
 from app.orchestrator.engine import Orchestrator
 from app.pipeline import Pipeline
 from app.queue.dead_letter import DeadLetterQueue
@@ -28,8 +29,11 @@ def create_application(
     sleep: Callable[[float], None] = time.sleep,
 ) -> Pipeline:
 
+    if agents is None:
+        agents = [DeveloperAgent(create_model_from_env())]
+
     registry = AgentRegistry()
-    for agent in agents if agents is not None else [DeveloperAgent()]:
+    for agent in agents:
         registry.register(agent)
 
     orchestrator = Orchestrator(

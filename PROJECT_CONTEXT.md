@@ -269,15 +269,16 @@ already have succeeded.
 
 # 8. Model Gateway
 
-Planned, not implemented in this repository. Responsibilities may
+Partly implemented: `app/models` has a provider-neutral interface and a
+Claude adapter. The full gateway is planned. Its responsibilities may
 include provider-neutral invocation, capability discovery, routing,
 context-window management, token/cost tracking, timeouts, rate limits,
 structured output validation, provider adapters, fallback policy, and
 model/version observability.
 
 Model changes should be evaluated before rollout and support controlled
-rollout/rollback. Claude and OpenAI/Codex were discussed; no exclusive
-provider choice is locked.
+rollout/rollback. The user chose Claude for the developer agent. The
+interface keeps other providers possible.
 
 # 9. MCP Gateway and tools
 
@@ -362,6 +363,8 @@ app/
 ├── core/              settings
 ├── schemas/           task, context, result, record, agent manifest
 ├── agents/            contract, typed errors, registry, developer agent
+├── models/            model interface, Claude adapter, fake for tests
+├── verification/      runs the tests of generated code
 ├── orchestrator/      runs one attempt and records it
 ├── workflow/          status state machine
 ├── repositories/      execution records: SQLite and in-memory
@@ -389,6 +392,7 @@ order, which differs from the original plan for Days 5 to 7.
 -   Day 7: retry policy, delayed retries, dead-letter queue.
 -   Day 8: isolated workspaces and artifact manifest.
 -   Pipeline wiring: `app/main.py` connects all of the above.
+-   Real developer agent: model interface, Claude adapter, verification.
 
 ## 14.2 Runtime behavior
 
@@ -403,21 +407,29 @@ order, which differs from the original plan for Days 5 to 7.
     list on the execution record.
 -   `run_until_idle()` blocks while waiting for a retry delay.
 
-**Important:** `DeveloperAgent` is still a deterministic placeholder. It
-writes a `task_summary.md` file and returns `DONE` without generating
-code. The pipeline proves orchestration, not autonomous software
-development.
+`DeveloperAgent` asks a model for files, writes them to the workspace and
+runs their tests. Failures go back to the model, for at most 3 attempts.
+
+-   `DONE`: the generated tests ran and passed.
+-   `BLOCKED`: no model, workspace or valid credentials.
+-   `FAILED`: a refusal or no passing tests, which is not retried, or a
+    temporary provider outage, which is.
+
+**Important:** The Claude adapter is tested against a fake HTTP
+transport. No live call has been verified yet.
 
 ## 14.3 Known gaps
 
-1.  No real LLM integration or model gateway.
-2.  `DONE` is not backed by verification of the agent's output.
+1.  One model provider, without routing, budgets or cost limits.
+2.  `DONE` relies on tests the model wrote itself, with no independent
+    review or acceptance criteria.
 3.  The queue, pending retries and dead-letter queue are in memory and
     are lost when the process stops.
 4.  The application runs a single worker in one process.
 5.  No agent timeout or cancellation.
 6.  Workspaces are separate directories, not sandboxes, and are never
-    cleaned up automatically.
+    cleaned up automatically. Generated tests run as the current user,
+    with file and network access.
 7.  No idempotency keys for external operations.
 8.  No structured logging, metrics or traces beyond execution records.
 9.  No API/UI, MCP Gateway, policy/approval engine or evaluation
@@ -603,7 +615,11 @@ provided.
   Workspace isolation     Open                    Threat model, execution
                                                   model, cost
 
-  Model providers/routing Open                    Quality, latency, cost,
+  Model provider          Claude (Anthropic),     Confirmed by the user;
+                          behind a swappable      other providers can be
+                          interface               added
+
+  Model routing           Open                    Quality, latency, cost,
                                                   privacy, capabilities
 
   MCP strategy            Open                    Server trust, tool
@@ -652,18 +668,17 @@ Record decisions when the user confirms them.
 
 # 22. Immediate next step
 
-Replace the placeholder developer agent (Phase 2):
+Prove and contain the developer agent (Phase 2):
 
-1.  Choose the model provider. This is still open.
-2.  Put the model behind a swappable interface with a fake for tests.
-3.  Have the agent write code into its workspace.
-4.  Return `DONE` only when the tests for the generated code pass.
+1.  Run a first task against the live Claude API.
+2.  Run generated tests in a real sandbox, such as a container.
 
 Current milestone status:
 
 -   **Days 1 to 8 and pipeline wiring:** `TESTED`, covered by the pytest
     suite, including end-to-end tests in `tests/test_pipeline.py`.
--   **Real developer agent:** `PLANNED`.
+-   **Real developer agent:** `TESTED` with a fake model and transport,
+    not yet against the live API.
 -   **Model gateway, MCP, approvals, API:** `PLANNED`.
 
 # 23. Instructions for future AI assistants

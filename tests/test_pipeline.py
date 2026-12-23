@@ -5,10 +5,15 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
+
 from app.agents.base import BaseAgent
+from app.agents.developer import DeveloperAgent
 from app.main import create_application
+from app.models import FakeModel, ModelConfigurationError
 from app.repositories.sqlite import SQLiteExecutionRepository
 from app.schemas.task import AgentResult, TaskRequest, TaskStatus
+from tests.support import CompletingAgent
 
 
 class FlakyAgent(BaseAgent):
@@ -54,7 +59,24 @@ def create_pipeline(tmp_path, agents=None, fake_time=None):
 
 
 def test_sample_task_runs_end_to_end_and_saves_artifact(tmp_path):
-    pipeline = create_pipeline(tmp_path)
+    answer = {
+        "summary": "Refunds",
+        "files": [
+            {
+                "path": "refund.py",
+                "content": "def refund(paid):\n    return -paid\n",
+            },
+            {
+                "path": "test_refund.py",
+                "content": (
+                    "from refund import refund\n\n"
+                    "def test_refund():\n    assert refund(5) == -5\n"
+                ),
+            },
+        ],
+    }
+    developer = DeveloperAgent(FakeModel([json.dumps(answer)]))
+    pipeline = create_pipeline(tmp_path, [developer])
 
     task_id = pipeline.submit(TaskRequest("Build refund API", "developer"))
     assert pipeline.queue.size() == 1
@@ -73,7 +95,10 @@ def test_sample_task_runs_end_to_end_and_saves_artifact(tmp_path):
     assert workspace == (
         tmp_path / "workspaces" / record.execution_id
     ).resolve()
-    assert record.artifacts
+    assert [a["path"] for a in record.artifacts] == [
+        "refund.py",
+        "test_refund.py",
+    ]
     for artifact in record.artifacts:
         content = (workspace / artifact["path"]).read_bytes()
         assert artifact["sha256"] == hashlib.sha256(content).hexdigest()
@@ -119,7 +144,7 @@ def test_task_is_dead_lettered_when_retries_run_out(tmp_path):
 
 def test_blocked_task_does_not_stop_the_next_one(tmp_path):
     fake_time = FakeTime()
-    pipeline = create_pipeline(tmp_path, fake_time=fake_time)
+    pipeline = create_pipeline(tmp_path, [CompletingAgent()], fake_time)
 
     blocked_id = pipeline.submit(TaskRequest("Scan it", "security"))
     pipeline.submit(TaskRequest("Build it", "developer"))
@@ -131,3 +156,16 @@ def test_blocked_task_does_not_stop_the_next_one(tmp_path):
     ]
     assert fake_time.sleeps == []
     assert pipeline.dead_letter_queue.get(blocked_id).attempts == 1
+
+
+def test_default_developer_agent_uses_the_configured_model(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv("MODEL_PROVIDER", raising=False)
+    pipeline = create_pipeline(tmp_path)
+    pipeline.submit(TaskRequest("Build it", "developer"))
+    assert pipeline.run_until_idle()[0].status == TaskStatus.BLOCKED
+
+    monkeypatch.setenv("MODEL_PROVIDER", "unknown")
+    with pytest.raises(ModelConfigurationError):
+        create_pipeline(tmp_path)

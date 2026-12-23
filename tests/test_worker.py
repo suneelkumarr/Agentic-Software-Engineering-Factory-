@@ -11,11 +11,12 @@ from app.orchestrator.engine import Orchestrator
 from app.queue.in_memory import InMemoryTaskQueue
 from app.schemas.task import AgentResult, TaskRequest, TaskStatus
 from app.workers.worker import Worker
+from tests.support import CompletingAgent
 
 def create_worker():
 
     registry = AgentRegistry()
-    registry.register(DeveloperAgent())
+    registry.register(CompletingAgent())
 
     orchestrator = Orchestrator(registry)
     queue = InMemoryTaskQueue()
@@ -256,7 +257,7 @@ def test_long_running_task_is_not_redelivered_to_second_worker():
     runs = []
     started = threading.Event()
 
-    class SlowAgent(DeveloperAgent):
+    class SlowAgent(CompletingAgent):
         def execute(self, task, context):
             runs.append(task.attempt)
             if len(runs) == 1:
@@ -296,7 +297,7 @@ def test_worker_that_lost_its_lease_does_not_crash(first_run_fails):
     current_time = datetime(2026, 12, 23, 12, 0, 0, tzinfo=timezone.utc)
     runs = []
 
-    class StalledAgent(DeveloperAgent):
+    class StalledAgent(CompletingAgent):
         def execute(self, task, context):
             nonlocal current_time
             runs.append(task.attempt)

@@ -10,17 +10,6 @@ from app.schemas.task import (
     TaskStatus,
 )
 
-def test_developer_agent_executes_task():
-
-    agent = DeveloperAgent()
-    task = TaskRequest("Create API", "developer")
-    context = AgentContext(task_id=task.task_id)
-
-    result = agent.run(task, context)
-
-    assert result.status == TaskStatus.DONE
-    assert result.output["agent"] == "developer"
-
 def test_registry_registers_and_finds_agent():
 
     registry = AgentRegistry()
