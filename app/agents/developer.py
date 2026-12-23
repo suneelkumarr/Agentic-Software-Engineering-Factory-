@@ -13,6 +13,7 @@ from app.models.errors import (
     ModelConfigurationError,
     ModelError,
     ModelOutputError,
+    ModelOutputTruncatedError,
     ModelUnavailableError,
 )
 from app.schemas.task import (
@@ -22,7 +23,7 @@ from app.schemas.task import (
     TaskStatus,
 )
 from app.verification.pytest_runner import PytestRunner, TestReport
-from app.workspaces.local import LocalWorkspaceManager
+from app.workspaces.base import WorkspaceManager
 
 SYSTEM_PROMPT = """\
 You are the developer agent of a software engineering platform. Implement the \
@@ -88,7 +89,8 @@ class DeveloperAgent(BaseAgent):
                 "No model is configured for the developer agent; "
                 "set MODEL_PROVIDER"
             )
-        if context.workspace_path is None:
+        manager = context.workspace_manager
+        if context.workspace_path is None or manager is None:
             return self._blocked("The developer agent needs a workspace")
 
         workspace = Path(context.workspace_path)
@@ -115,8 +117,11 @@ class DeveloperAgent(BaseAgent):
                     )
                 )
             except ModelOutputError as exc:
-                # There is no usable answer to comment on, so ask again.
-                problem = str(exc)
+                # Repeating the same request would pay for the same failure.
+                problem = f"The response was unusable. {exc}"
+                if isinstance(exc, ModelOutputTruncatedError):
+                    problem += "\nWrite a shorter solution with fewer, smaller files."
+                messages += self._feedback("(no usable response)", problem)
                 continue
             except ModelConfigurationError as exc:
                 return self._blocked(str(exc), output)
@@ -135,7 +140,9 @@ class DeveloperAgent(BaseAgent):
             except InvalidProposalError as exc:
                 problem = f"The response was rejected. {exc}"
             else:
-                self._write_files(workspace, proposal.files, written)
+                self._write_files(
+                    manager, context.execution_id, proposal.files, written
+                )
                 written = proposal.files
                 report = self._test_runner.run(workspace, proposal.test_paths)
                 output.update(
@@ -151,19 +158,25 @@ class DeveloperAgent(BaseAgent):
                     f"{report.skipped} skipped).\n{report.output}"
                 )
 
-            messages += [
-                ModelMessage("assistant", response.text or "(empty response)"),
-                ModelMessage(
-                    "user",
-                    f"{problem}\n\nFix this and return the complete set of files.",
-                ),
-            ]
+            messages += self._feedback(
+                response.text or "(empty response)", problem
+            )
 
         return self._failed(
             f"No verified code after {self._max_attempts} attempts. {problem}",
             "VerificationFailedError",
             output,
         )
+
+    @staticmethod
+    def _feedback(answer: str, problem: str) -> list[ModelMessage]:
+        return [
+            ModelMessage("assistant", answer),
+            ModelMessage(
+                "user",
+                f"{problem}\n\nFix this and return the complete set of files.",
+            ),
+        ]
 
     @staticmethod
     def _failed(
@@ -184,14 +197,14 @@ class DeveloperAgent(BaseAgent):
 
     @staticmethod
     def _write_files(
-        workspace: Path,
+        manager: WorkspaceManager,
+        execution_id: str,
         files: dict[str, str],
         previous: dict[str, str],
     ) -> None:
-        # The manager's write_file refuses paths and symlinks that leave the
+        # The manager refuses paths and symlinks that leave the
         # workspace, whatever the proposal or an earlier test run did.
-        manager = LocalWorkspaceManager(workspace.parent)
         for path in previous.keys() - files.keys():
-            manager.resolve_path(workspace.name, path).unlink(missing_ok=True)
+            manager.delete_file(execution_id, path)
         for path, content in files.items():
-            manager.write_file(workspace.name, path, content)
+            manager.write_file(execution_id, path, content)

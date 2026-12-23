@@ -65,6 +65,22 @@ def test_resolve_path_blocks_traversal_and_absolute_paths(tmp_path, bad_path):
         manager.resolve_path("execution-001", bad_path)
 
 
+def test_delete_file_stays_inside_the_workspace(tmp_path):
+    manager = LocalWorkspaceManager(root_dir=tmp_path / "workspaces")
+    manager.create_workspace("execution-001")
+    outside = tmp_path / "workspaces" / "keep.txt"
+    outside.write_text("important", encoding="utf-8")
+    manager.write_file("execution-001", "old.py", "x = 1\n")
+
+    manager.delete_file("execution-001", "old.py")
+    manager.delete_file("execution-001", "old.py")
+    assert manager.list_files("execution-001") == []
+
+    with pytest.raises(WorkspaceSecurityError):
+        manager.delete_file("execution-001", "../keep.txt")
+    assert outside.exists()
+
+
 @pytest.mark.parametrize("bad_id", [".", "..", "../escape", "a/b", "a\\b", ""])
 def test_invalid_execution_id_is_rejected(tmp_path, bad_id):
     manager = LocalWorkspaceManager(root_dir=tmp_path / "workspaces")
