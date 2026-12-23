@@ -15,6 +15,7 @@ from app.models import (
     ModelMessage,
     ModelRequest,
     create_model_from_env,
+    create_safety_check_from_env,
     create_verification_model_from_env,
 )
 from app.models.budget import BUDGET_VARIABLE, MIN_OUTPUT_TOKENS
@@ -96,6 +97,7 @@ def _check_setup(budget: ModelBudget) -> None:
                 f"a limit of ${budget.limit_usd} is too low, because one call "
                 f"could cost up to ${least:.2f}"
             )
+    create_safety_check_from_env()
     create_sandbox_from_env().check_available()
 
 

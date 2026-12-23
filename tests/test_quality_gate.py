@@ -8,7 +8,12 @@ import pytest
 from app.agents.developer import DeveloperAgent
 from app.agents.registry import AgentRegistry
 from app.agents.reviewer import ReviewerAgent, SecurityAgent
-from app.models import FakeModel, ModelConfigurationError, ModelUnavailableError
+from app.models import (
+    FakeModel,
+    Independence,
+    ModelConfigurationError,
+    ModelUnavailableError,
+)
 from app.orchestrator.delivery import VerifiedDelivery
 from app.orchestrator.engine import Orchestrator
 from app.sandbox import LocalProcessBackend, SandboxUnavailableError
@@ -314,20 +319,56 @@ def test_an_agent_with_two_capabilities_gets_the_role_nobody_else_has(tmp_path):
     assert roles["security_review"] == "security"
 
 
-@pytest.mark.parametrize("checker, independent", [("other", True), ("fake", False)])
-def test_the_record_says_whether_another_model_checked(
-    tmp_path, checker, independent
-):
-    factory = FakeFactory()
-    for name, model in factory.models.items():
-        if name != "developer":
-            model.name = checker
-    record = deliver(tmp_path, factory)
+def test_the_record_names_the_models_that_checked(tmp_path):
+    record = deliver(tmp_path, FakeFactory())
 
     verification = record.output["verification"]
-    assert verification["models"]["developer"] == ["fake"]
-    assert verification["models"]["security"] == [checker]
-    assert verification["checked_by_other_models"] is independent
+    assert verification["models"]["developer"] == ["fake-writer"]
+    assert verification["models"]["security"] == ["fake"]
+    assert verification["checked_by_other_models"] is True
+    assert verification["required_independence"] == "model"
+    assert verification["safety_check"] == {"enabled": False}
+
+
+@pytest.mark.parametrize("role", ["requirements", "tester", "reviewer", "security"])
+def test_a_check_by_the_writers_model_is_never_a_pass(tmp_path, role):
+    """The setup can be right and a fallback still answer with the same model."""
+    factory = FakeFactory()
+    factory.models[role].name = "vendor/fake-writer"
+    record = deliver(tmp_path, factory)
+
+    assert record.status == TaskStatus.BLOCKED
+    assert "check its own work" in record.error
+    assert record.output["verification"]["passed"] is False
+    assert record.output["verification"]["checked_by_other_models"] is False
+    if role in ("requirements", "tester"):
+        assert factory.calls("reviewer") == 0
+
+
+def test_a_model_the_provider_does_not_name_is_never_a_pass(tmp_path):
+    factory = FakeFactory()
+    factory.models["developer"].name = "auto"
+    record = deliver(tmp_path, factory)
+
+    assert record.status == TaskStatus.BLOCKED
+    assert "did not say which model" in record.error
+
+
+@pytest.mark.parametrize(
+    "checker, status",
+    [
+        ("claude-opus-5-5", TaskStatus.BLOCKED),
+        ("mystery-1", TaskStatus.BLOCKED),
+        ("gpt-5", TaskStatus.DONE),
+    ],
+)
+def test_checks_can_require_another_model_family(tmp_path, checker, status):
+    factory = FakeFactory()
+    for name, model in factory.models.items():
+        model.name = "claude-opus-5-6" if name == "developer" else checker
+    record = deliver(tmp_path, factory, independence=Independence.FAMILY)
+
+    assert record.status == status, record.error
 
 
 def test_gate_needs_every_check_on_the_same_code():
