@@ -19,6 +19,7 @@ from app.schemas.task import AgentContext, TaskRequest, TaskStatus
 from app.verification import PytestRunner
 from app.workers.worker import Worker
 from app.workspaces import LocalWorkspaceManager
+from tests.support import UncheckedDelivery
 
 TESTS = (
     "from calc import add\n\n"
@@ -45,7 +46,9 @@ def run(tmp_path, replies, **kwargs):
     registry = AgentRegistry()
     registry.register(DeveloperAgent(model=model, **kwargs))
     manager = LocalWorkspaceManager(tmp_path / "workspaces")
-    record = Orchestrator(registry, workspace_manager=manager).execute(
+    record = Orchestrator(
+        registry, workspace_manager=manager, delivery=UncheckedDelivery()
+    ).execute(
         TaskRequest("Write an add function", "developer")
     )
     return record, model, manager
@@ -228,7 +231,9 @@ def test_files_go_through_the_orchestrators_workspace_manager(tmp_path):
     first = {**BROKEN, "old.py": "x = 1\n"}
     registry.register(DeveloperAgent(FakeModel([reply(first), reply(GOOD)])))
     record = Orchestrator(
-        registry, workspace_manager=RecordingManager(tmp_path / "ws")
+        registry,
+        workspace_manager=RecordingManager(tmp_path / "ws"),
+        delivery=UncheckedDelivery(),
     ).execute(TaskRequest("Write an add function", "developer"))
 
     assert record.status == TaskStatus.DONE
@@ -285,7 +290,9 @@ def test_worker_retries_only_temporary_failures(tmp_path, replies, retries):
         "worker-001",
         queue=queue,
         orchestrator=Orchestrator(
-            registry, workspace_manager=LocalWorkspaceManager(tmp_path / "ws")
+            registry,
+            workspace_manager=LocalWorkspaceManager(tmp_path / "ws"),
+            delivery=UncheckedDelivery(),
         ),
     )
     queue.enqueue(TaskRequest("Write an add function", "developer"))

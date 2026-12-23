@@ -1,6 +1,5 @@
 import pytest
 
-from app.agents.developer import DeveloperAgent
 from app.agents.errors import AgentValidationError
 from app.agents.registry import AgentRegistry
 from app.orchestrator.engine import Orchestrator
@@ -44,7 +43,7 @@ def test_orchestrator_blocks_unknown_agent():
 
 def test_internal_key_error_is_not_blocked():
 
-    class BrokenAgent(DeveloperAgent):
+    class BrokenAgent(CompletingAgent):
 
         def execute(self, task, context):
             raise KeyError("Internal agent bug")
@@ -62,7 +61,7 @@ def test_internal_key_error_is_not_blocked():
 
 def test_orchestrator_records_agent_failure():
 
-    class BrokenAgent(DeveloperAgent):
+    class BrokenAgent(CompletingAgent):
 
         def execute(self, task, context):
             raise RuntimeError("Agent execution failed")
@@ -110,7 +109,7 @@ def test_unknown_agent_is_blocked_without_running():
 
 def test_failed_agent_has_running_to_failed_history():
 
-    class BrokenAgent(DeveloperAgent):
+    class BrokenAgent(CompletingAgent):
 
         def execute(self, task, context):
             raise RuntimeError("Execution failure")
@@ -151,7 +150,7 @@ def test_orchestrator_persists_execution_in_memory():
 
 def test_orchestrator_persists_blocked_and_failed_in_sqlite(tmp_path):
 
-    class BrokenAgent(DeveloperAgent):
+    class BrokenAgent(CompletingAgent):
 
         def execute(self, task, context):
             raise RuntimeError("DB failure test")
@@ -192,7 +191,7 @@ def test_cleanup_failure_keeps_original_exception(
     tmp_path, original, expected_status
 ):
 
-    class BrokenAgent(DeveloperAgent):
+    class BrokenAgent(CompletingAgent):
 
         def execute(self, task, context):
             raise original
@@ -220,7 +219,7 @@ def test_cleanup_failure_keeps_original_exception(
 @pytest.mark.parametrize("status", [TaskStatus.FAILED, TaskStatus.BLOCKED])
 def test_cleanup_failure_keeps_returned_failure(status):
 
-    class FailingAgent(DeveloperAgent):
+    class FailingAgent(CompletingAgent):
 
         def execute(self, task, context):
             return AgentResult(

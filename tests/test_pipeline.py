@@ -8,12 +8,11 @@ from pathlib import Path
 import pytest
 
 from app.agents.base import BaseAgent
-from app.agents.developer import DeveloperAgent
 from app.main import create_application
-from app.models import FakeModel, ModelConfigurationError
+from app.models import ModelConfigurationError
 from app.repositories.sqlite import SQLiteExecutionRepository
 from app.schemas.task import AgentResult, TaskRequest, TaskStatus
-from tests.support import CompletingAgent
+from tests.support import CompletingAgent, FakeFactory
 
 
 class FlakyAgent(BaseAgent):
@@ -59,24 +58,7 @@ def create_pipeline(tmp_path, agents=None, fake_time=None):
 
 
 def test_sample_task_runs_end_to_end_and_saves_artifact(tmp_path):
-    answer = {
-        "summary": "Refunds",
-        "files": [
-            {
-                "path": "refund.py",
-                "content": "def refund(paid):\n    return -paid\n",
-            },
-            {
-                "path": "test_refund.py",
-                "content": (
-                    "from refund import refund\n\n"
-                    "def test_refund():\n    assert refund(5) == -5\n"
-                ),
-            },
-        ],
-    }
-    developer = DeveloperAgent(FakeModel([json.dumps(answer)]))
-    pipeline = create_pipeline(tmp_path, [developer])
+    pipeline = create_pipeline(tmp_path, FakeFactory().agents())
 
     task_id = pipeline.submit(TaskRequest("Build refund API", "developer"))
     assert pipeline.queue.size() == 1
@@ -96,8 +78,8 @@ def test_sample_task_runs_end_to_end_and_saves_artifact(tmp_path):
         tmp_path / "workspaces" / record.execution_id
     ).resolve()
     assert [a["path"] for a in record.artifacts] == [
-        "refund.py",
-        "test_refund.py",
+        "calc.py",
+        "test_calc.py",
     ]
     for artifact in record.artifacts:
         content = (workspace / artifact["path"]).read_bytes()

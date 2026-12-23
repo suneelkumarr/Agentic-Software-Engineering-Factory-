@@ -42,3 +42,17 @@ class WorkspaceManager(ABC):
     ) -> None:
         """Delete a file if it exists, with the same path rules."""
         raise NotImplementedError
+
+    @abstractmethod
+    def read_file(
+        self,
+        execution_id: str,
+        relative_path: str | Path,
+    ) -> str:
+        """Read a text file, with the same path rules."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def list_files(self, execution_id: str) -> list[str]:
+        """Return the relative paths of all files, sorted."""
+        raise NotImplementedError

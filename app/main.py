@@ -6,8 +6,12 @@ from typing import Callable
 from app.agents.base import BaseAgent
 from app.agents.developer import DeveloperAgent
 from app.agents.registry import AgentRegistry
+from app.agents.requirements import RequirementsAgent
+from app.agents.reviewer import ReviewerAgent, SecurityAgent
+from app.agents.tester import TesterAgent
 from app.core.config import settings
 from app.models import create_model_from_env
+from app.orchestrator.delivery import VerifiedDelivery
 from app.orchestrator.engine import Orchestrator
 from app.pipeline import Pipeline
 from app.queue.dead_letter import DeadLetterQueue
@@ -30,7 +34,16 @@ def create_application(
 ) -> Pipeline:
 
     if agents is None:
-        agents = [DeveloperAgent(create_model_from_env())]
+        checking_model = create_model_from_env(
+            name_variables=("VERIFICATION_MODEL_NAME", "MODEL_NAME")
+        )
+        agents = [
+            RequirementsAgent(checking_model),
+            TesterAgent(checking_model),
+            DeveloperAgent(create_model_from_env()),
+            ReviewerAgent(checking_model),
+            SecurityAgent(checking_model),
+        ]
 
     registry = AgentRegistry()
     for agent in agents:
@@ -40,6 +53,7 @@ def create_application(
         registry=registry,
         repository=SQLiteExecutionRepository(str(database_path)),
         workspace_manager=LocalWorkspaceManager(workspace_root),
+        delivery=VerifiedDelivery(registry),
     )
 
     # The queue and worker must share one policy and one dead-letter queue.

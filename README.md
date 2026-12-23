@@ -3,9 +3,9 @@
 A modular Python platform for orchestrating specialist AI agents
 across software engineering workflows.
 
-The pipeline runs end to end. Its developer agent asks Claude for Python code,
-writes it to an isolated workspace and runs its tests in a locked-down Docker
-container. A task is `DONE` only when those tests pass.
+The pipeline runs end to end. Its developer agent asks Claude for Python code and
+tests it in a locked-down Docker container. Other agents, which did not write the
+code, then test and review it. A task is `DONE` only when all their checks pass.
 
 ## Setup
 
@@ -18,15 +18,17 @@ source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-Choose the model for the developer agent. Without one, its tasks are `BLOCKED`.
+Choose the model for the agents. Without one, developer tasks are `BLOCKED`.
 
 ```
 export MODEL_PROVIDER=anthropic
 export ANTHROPIC_API_KEY=...   # your own key; never commit it
 ```
 
-`MODEL_NAME` is optional and defaults to `claude-opus-5-6`. The app reads these
-from the environment and does not load a `.env` file.
+`MODEL_NAME` is optional and defaults to `claude-opus-5-6`. Set
+`VERIFICATION_MODEL_NAME` to have the code checked by a different model than the
+one that writes it. The app reads these from the environment and does not load a
+`.env` file.
 
 Build the image that generated tests run in. Without Docker or this image,
 developer tasks are `BLOCKED` before any model call is made.
@@ -35,7 +37,8 @@ developer tasks are `BLOCKED` before any model call is made.
 docker build -t software-factory-sandbox app/sandbox/image
 ```
 
-Run the sample task, which makes paid model calls:
+Run the sample task, which makes paid model calls (at least five, see
+[Verification](#verification)):
 
 ```
 python -m app.main
@@ -73,10 +76,38 @@ machine's kernel, so it is not as strong as a virtual machine.
 applies only the time and output limits. Use it only for code you trust. The
 factory never falls back to it by itself.
 
+## Verification
+
+The AI that writes the code also writes its own tests, and code can falsify the
+report of tests that run in its own process. Neither counts as proof. The
+orchestrator therefore runs coding agents through these steps:
+
+| Step | Who | Sees |
+| --- | --- | --- |
+| 1. Acceptance criteria and public interface | Requirements agent | the task |
+| 2. Hidden acceptance cases | Tester agent | the task and the requirements, not the code |
+| 3. Code and its own tests | Developer agent | the task and the requirements |
+| 4. Run the hidden cases | Sandbox | the code and the inputs, not the expected results |
+| 5. Correctness and quality | Reviewer agent | the task, the requirements and the code |
+| 6. Vulnerabilities | Security agent | the task and the code |
+| 7. Decision | Quality gate | the results of steps 4 to 6 |
+
+The gate is fixed code, not a model. It passes only when every check ran on
+exactly the delivered code, every hidden case passed, every criterion is met and
+no finding is critical or high. Otherwise the problems go back to the developer
+agent, for at most 3 rounds. After that the task is `FAILED`. When a check cannot
+run at all, the task is `BLOCKED` or `FAILED`, never `DONE`.
+
+In step 4 the sandbox only reports what each expression returned. The comparison
+happens outside it, so the code cannot fake a pass without knowing the answer.
+
+The evidence is in `record.output["verification"]`: the requirements, each round's
+checks and findings, and the token usage of each agent.
+
 ## How a task runs
 
 ```
-TaskRequest -> Queue -> Worker -> Orchestrator -> Agent
+TaskRequest -> Queue -> Worker -> Orchestrator -> Agent (coding agents: with checks)
                  ^        |            |            |
                  |        |            |            +-> files in its workspace
                  |        |            +-> execution record (SQLite)
@@ -87,7 +118,8 @@ TaskRequest -> Queue -> Worker -> Orchestrator -> Agent
 1. `Pipeline.submit()` puts a task on the queue.
 2. The worker takes it and hands it to the orchestrator.
 3. The orchestrator finds the agent, creates an isolated workspace for this
-   attempt, and runs the agent.
+   attempt, and runs the agent. An agent that writes code runs inside the
+   steps under [Verification](#verification).
 4. Files the agent leaves in the workspace are recorded as artifacts, with
    their size and SHA-256 hash.
 5. If the attempt fails with a retryable error, it is retried after a delay in
@@ -131,11 +163,11 @@ Workspaces are not deleted automatically.
 | --- | --- |
 | `app/main.py` | Builds the application and runs the sample task |
 | `app/pipeline.py` | Submits tasks and runs the worker until idle |
-| `app/agents` | Agent contract, registry and the developer agent |
+| `app/agents` | Agent contract, registry, and the requirements, tester, developer, reviewer and security agents |
 | `app/models` | Model interface, Claude adapter and a fake for tests |
 | `app/sandbox` | Runs generated code with limits, in Docker or locally |
-| `app/verification` | Runs the tests of generated code |
-| `app/orchestrator` | Runs one attempt and records the outcome |
+| `app/verification` | Test runners, contracts between the checking agents, and the quality gate |
+| `app/orchestrator` | Runs one attempt, with its checks, and records the outcome |
 | `app/workflow` | Allowed status transitions |
 | `app/queue` | In-memory task queue and dead-letter queue |
 | `app/workers` | Takes tasks from the queue and handles failures |
@@ -147,8 +179,11 @@ Workspaces are not deleted automatically.
 ## Current limitations
 
 - The developer agent writes Python only, using the standard library.
-- `DONE` means the generated tests passed. The model writes those tests too, so
-  review them.
+- `DONE` means the independent checks passed, not that the code is free of
+  defects. The checks use AI too and can miss things, so review important code.
+- A wrong hidden case makes correct code fail. The record shows every case, with
+  its expected result, so that you can tell.
+- The agents are not yet tried against the live Claude API.
 - The queue, pending retries and dead-letter queue are in memory, so they are
   lost when the process stops. Execution records are kept.
 - The application runs one worker in one process.

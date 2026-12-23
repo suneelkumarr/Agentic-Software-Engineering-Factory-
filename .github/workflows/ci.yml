@@ -51,4 +51,4 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Run the process and sandbox tests
-        run: python -m pytest -v tests/test_process_limits.py tests/test_sandbox.py tests/test_developer_agent.py
+        run: python -m pytest -v tests/test_process_limits.py tests/test_sandbox.py tests/test_developer_agent.py tests/test_acceptance.py tests/test_quality_gate.py
