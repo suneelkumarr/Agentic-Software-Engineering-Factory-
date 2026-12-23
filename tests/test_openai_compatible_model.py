@@ -1,12 +1,17 @@
 import pytest
 
+from app.models.nvidia_systemone import NvidiaSystemOneClient
+from app.models.openai_compatible import FallbackEndpoint
 from app.models import (
+    BudgetedModel,
+    ModelBudget,
     ModelConfigurationError,
     ModelMessage,
     ModelOutputError,
     ModelOutputTruncatedError,
     ModelRefusedError,
     ModelRequest,
+    ModelUnavailableError,
     OpenAICompatibleModel,
     create_model_from_env,
 )
@@ -101,3 +106,135 @@ def test_factory_builds_openai_compatible_from_env():
         }
     )
     assert isinstance(model, OpenAICompatibleModel)
+
+
+def test_openai_compatible_model_works_with_budget():
+    model = OpenAICompatibleModel(
+        api_key="test-key",
+        transport=lambda *_: {
+            "model": "auto",
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {"content": "hello"},
+                }
+            ],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 50},
+        },
+    )
+    budget = ModelBudget("5")
+    budgeted = BudgetedModel(model, budget, agent="developer")
+
+    resp = budgeted.generate(
+        ModelRequest(system="sys", messages=(ModelMessage("user", "hi"),))
+    )
+
+    assert resp.text == "hello"
+    assert resp.cost_usd is not None
+    assert budget.spent_usd == resp.cost_usd
+    assert budget.spent_usd > 0
+
+
+def test_openai_compatible_model_falls_back_on_primary_failure():
+    calls = []
+
+    def fake_transport(url, headers, payload, timeout):
+        calls.append((url, payload["model"], headers["Authorization"]))
+        if "api.hcnsec.cn" in url:
+            raise ModelUnavailableError("Primary timed out")
+        return {
+            "model": payload["model"],
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {"content": "fallback ok"},
+                }
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+        }
+
+    model = OpenAICompatibleModel(
+        api_key="primary-key",
+        fallback_base_url="https://freemodel.in/v1",
+        fallback_api_key="fm-key",
+        fallback_model="deepseek-v4.1-flash-1017",
+        transport=fake_transport,
+    )
+
+    resp = model.generate(
+        ModelRequest(system="sys", messages=(ModelMessage("user", "hi"),))
+    )
+
+    assert resp.text == "fallback ok"
+    assert resp.model == "deepseek-v4.1-flash-1017"
+    assert len(calls) == 2
+    assert calls[0][0] == "https://api.hcnsec.cn/v1/chat/completions"
+    assert calls[1] == (
+        "https://freemodel.in/v1/chat/completions",
+        "deepseek-v4.1-flash-1017",
+        "Bearer fm-key",
+    )
+
+
+def test_openai_compatible_model_uses_third_fallback_when_top_two_fail():
+    calls = []
+
+    def fake_transport(url, headers, payload, timeout):
+        calls.append((url, payload["model"], headers["Authorization"]))
+        if "api.hcnsec.cn" in url or "freemodel.in" in url:
+            raise ModelUnavailableError("Unavailable")
+        return {
+            "model": payload["model"],
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {"content": "third fallback ok"},
+                }
+            ],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 3},
+        }
+
+    model = OpenAICompatibleModel(
+        api_key="primary-key",
+        fallback_base_url="https://freemodel.in/v1",
+        fallback_api_key="fm-key",
+        fallback_model="deepseek-v4.1-flash-1017",
+        fallbacks=(
+            FallbackEndpoint(
+                base_url="https://integrate.api.nvidia.com/v1",
+                api_key="nvapi-key",
+                model="nvidia/nemotron-3.5-decision-8b",
+            ),
+        ),
+        transport=fake_transport,
+    )
+
+    resp = model.generate(
+        ModelRequest(system="sys", messages=(ModelMessage("user", "hi"),))
+    )
+
+    assert resp.text == "third fallback ok"
+    assert len(calls) == 3
+    assert calls[2] == (
+        "https://integrate.api.nvidia.com/v1/chat/completions",
+        "nvidia/nemotron-3.5-decision-8b",
+        "Bearer nvapi-key",
+    )
+
+
+def test_nvidia_systemone_client_sends_expected_payload():
+    captured = {}
+
+    def fake_transport(url, headers, payload, timeout):
+        captured["url"] = url
+        captured["auth"] = headers["Authorization"]
+        captured["payload"] = payload
+        return {"safe_to_run": False}
+
+    client = NvidiaSystemOneClient(api_key="nvapi-key", transport=fake_transport)
+    out = client.evaluate("Task: test", {"safe_to_run": {"type": "noul"}})
+
+    assert out == {"safe_to_run": False}
+    assert captured["url"] == "https://integrate.api.nvidia.com/v1/systemone"
+    assert captured["auth"] == "Bearer nvapi-key"
+    assert captured["payload"]["model"] == "nvidia/nemotron-3.5-decision-8b"

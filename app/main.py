@@ -1,4 +1,5 @@
 from datetime import datetime
+import logging
 from pathlib import Path
 import time
 from typing import Callable
@@ -9,7 +10,7 @@ from app.agents.registry import AgentRegistry
 from app.agents.requirements import RequirementsAgent
 from app.agents.reviewer import ReviewerAgent, SecurityAgent
 from app.agents.tester import TesterAgent
-from app.core.config import settings
+from app.core.config import load_env_file, settings
 from app.models import (
     BudgetedModel,
     LanguageModel,
@@ -104,6 +105,11 @@ def create_application(
 
 def main():
 
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
+    load_env_file()
     print(f"\n{settings.app_name}")
     print("=" * 50)
 

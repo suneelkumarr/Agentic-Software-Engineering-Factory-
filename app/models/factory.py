@@ -5,8 +5,13 @@ from app.models.base import LanguageModel
 from app.models.claude import DEFAULT_CLAUDE_MODEL, ClaudeModel
 from app.models.errors import ModelConfigurationError
 from app.models.openai_compatible import (
+    DEFAULT_FALLBACK_BASE_URL,
+    DEFAULT_FALLBACK_MODEL,
+    DEFAULT_NVIDIA_BASE_URL,
+    DEFAULT_NVIDIA_MODEL,
     DEFAULT_OPENAI_COMPATIBLE_BASE_URL,
     DEFAULT_OPENAI_COMPATIBLE_MODEL,
+    FallbackEndpoint,
     OpenAICompatibleModel,
 )
 
@@ -30,12 +35,54 @@ def create_model_from_env(
     if provider == "anthropic":
         return ClaudeModel(model=_writer_name(env))
     if provider in {"openai", "openai_compatible", "hcnsec"}:
+        extra_fallbacks: list[FallbackEndpoint] = []
+        for prefix in ("FALLBACK_1", "FALLBACK_2"):
+            fb_key = env.get(f"{prefix}_API_KEY", "").strip()
+            fb_base = env.get(f"{prefix}_BASE_URL", "").strip()
+            fb_model = env.get(f"{prefix}_MODEL", "").strip()
+            if fb_key and fb_base:
+                extra_fallbacks.append(
+                    FallbackEndpoint(
+                        base_url=fb_base,
+                        api_key=fb_key,
+                        model=fb_model or DEFAULT_OPENAI_COMPATIBLE_MODEL,
+                    )
+                )
+
+        if not extra_fallbacks:
+            nvidia_key = env.get("NVIDIA_API_KEY", "").strip()
+            if nvidia_key:
+                extra_fallbacks.append(
+                    FallbackEndpoint(
+                        base_url=env.get("NVIDIA_BASE_URL", "").strip()
+                        or DEFAULT_NVIDIA_BASE_URL,
+                        api_key=nvidia_key,
+                        model=env.get("NVIDIA_MODEL", "").strip()
+                        or DEFAULT_NVIDIA_MODEL,
+                    )
+                )
+            return OpenAICompatibleModel(
+                model=env.get("MODEL_NAME", "").strip()
+                or DEFAULT_OPENAI_COMPATIBLE_MODEL,
+                base_url=env.get("OPENAI_BASE_URL", "").strip()
+                or DEFAULT_OPENAI_COMPATIBLE_BASE_URL,
+                api_key=env.get("OPENAI_API_KEY", "").strip() or None,
+                fallback_base_url=env.get("FREEMODEL_BASE_URL", "").strip()
+                or DEFAULT_FALLBACK_BASE_URL,
+                fallback_api_key=env.get("FREEMODEL_API_KEY", "").strip() or None,
+                fallback_model=env.get("FREEMODEL_MODEL", "").strip()
+                or DEFAULT_FALLBACK_MODEL,
+                fallbacks=tuple(extra_fallbacks),
+            )
+
         return OpenAICompatibleModel(
             model=env.get("MODEL_NAME", "").strip()
             or DEFAULT_OPENAI_COMPATIBLE_MODEL,
             base_url=env.get("OPENAI_BASE_URL", "").strip()
             or DEFAULT_OPENAI_COMPATIBLE_BASE_URL,
             api_key=env.get("OPENAI_API_KEY", "").strip() or None,
+            fallback_api_key="",
+            fallbacks=tuple(extra_fallbacks),
         )
     raise ModelConfigurationError(f"Unknown MODEL_PROVIDER: {provider}")
 
