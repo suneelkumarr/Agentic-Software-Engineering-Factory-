@@ -239,6 +239,33 @@ def test_exiting_early_does_not_count_as_passing(tmp_path):
     assert not report.success
 
 
+def test_container_that_could_not_be_removed_is_cleaned_up_later(
+    tmp_path, monkeypatch, caplog
+):
+    real = DockerBackend._docker
+
+    def no_removal(self, *arguments):
+        if arguments[0] == "rm":
+            raise SandboxUnavailableError("daemon is busy")
+        return real(self, *arguments)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(DockerBackend, "_docker", no_removal)
+        report = run(tmp_path / "ws", "pass")
+    assert report.success, report.output
+    assert "daemon is busy" in caplog.text
+    assert len(containers()) == 1
+
+    # Not expired yet, so another run could still be using it.
+    DockerBackend().remove_orphans()
+    assert len(containers()) == 1
+
+    later = time.time() + 3600
+    monkeypatch.setattr("app.sandbox.docker.time.time", lambda: later)
+    DockerBackend().remove_orphans()
+    assert containers() == []
+
+
 def test_missing_image_says_how_to_build_it():
     with pytest.raises(SandboxUnavailableError, match="docker build -t no-such"):
         DockerBackend(image="no-such-image").check_available()

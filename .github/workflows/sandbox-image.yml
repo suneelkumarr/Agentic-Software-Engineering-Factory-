@@ -1,0 +1,35 @@
+name: Sandbox image scan
+
+on:
+  pull_request:
+    paths:
+      - app/sandbox/image/**
+      - .github/workflows/sandbox-image.yml
+  schedule:
+    # Mondays. New vulnerabilities appear without any change here.
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build the sandbox image
+        run: docker build -t software-factory-sandbox app/sandbox/image
+
+      # Pinned to a commit, because a tag can be moved to malicious code.
+      - name: Scan for known vulnerabilities that have a fix
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: software-factory-sandbox
+          only-fixed: true
+          severity-cutoff: high
+          fail-build: true
+          output-format: table

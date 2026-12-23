@@ -1,0 +1,19 @@
+version: 2
+updates:
+  # The sandbox image is pinned, so updates arrive as pull requests that CI
+  # tests and scans.
+  - package-ecosystem: docker
+    directory: /app/sandbox/image
+    schedule:
+      interval: weekly
+    ignore:
+      # Moving to another Python version is a decision, not an update.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  - package-ecosystem: pip
+    directory: /app/sandbox/image
+    schedule:
+      interval: weekly
+    groups:
+      sandbox-image:
+        patterns: ["*"]

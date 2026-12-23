@@ -1,8 +1,10 @@
 import io
 import json
+import logging
 import subprocess
 import tarfile
 import tempfile
+import time
 import uuid
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
@@ -18,13 +20,21 @@ from app.sandbox.base import (
 )
 from app.sandbox.process import run_limited
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_IMAGE = "software-factory-sandbox"
 
 _LABEL = "software-factory-sandbox"
+# When a container is certainly no longer in use, in seconds since 1970.
+_EXPIRY_LABEL = f"{_LABEL}.expires"
 _ROOT = PurePosixPath("/sandbox")
 _PATHS = SandboxPaths(_ROOT / "workspace", _ROOT / "scratch")
 _NOBODY = "65534:65534"
 _CONTROL_TIMEOUT_SECONDS = 60
+# How long the code may outlive its time limit when nobody stops it.
+_GRACE_SECONDS = 30
+# Time for the Docker commands around a run, on top of the run itself.
+_EXPIRY_MARGIN_SECONDS = 600
 # Docker copies these from the user's config, and they can hold a password.
 _PROXY_VARIABLES = ("http_proxy", "https_proxy", "ftp_proxy", "no_proxy", "all_proxy")
 
@@ -53,16 +63,26 @@ class DockerBackend(SandboxBackend):
     a copy of the workspace held in memory, and its changes are discarded.
 
     It shares the host's kernel, so a kernel or Docker vulnerability could
-    still let code out.
+    still let code out. With user namespaces, as in rootless Docker, such code
+    does not become root on the host. require_user_namespace refuses to run
+    without them.
     """
 
     name = "docker"
 
-    def __init__(self, image: str = DEFAULT_IMAGE, executable: str = "docker"):
+    def __init__(
+        self,
+        image: str = DEFAULT_IMAGE,
+        executable: str = "docker",
+        require_user_namespace: bool = False,
+    ):
         self.image = image
+        self.require_user_namespace = require_user_namespace
         self._executable = executable
+        self._warned = False
 
     def check_available(self) -> None:
+        self._check_daemon()
         result = self._docker("image", "inspect", "--format", "{{.Id}}", self.image)
         if result.returncode == 0:
             return
@@ -74,6 +94,79 @@ class DockerBackend(SandboxBackend):
             )
         raise SandboxUnavailableError(f"Docker is not available. {error}")
 
+    def _check_daemon(self) -> None:
+        result = self._docker("info", "--format", "{{json .}}")
+        try:
+            info = json.loads(result.stdout)
+        except ValueError:
+            info = {}
+        # When the daemon is down, some versions exit with 0 and list errors.
+        errors = info.get("ServerErrors") or []
+        if result.returncode != 0 or errors or not info:
+            detail = " ".join(errors) or result.stderr.strip()
+            raise SandboxUnavailableError(f"Docker is not available. {detail}")
+
+        options = {
+            option.split(",")[0] for option in info.get("SecurityOptions") or []
+        }
+        if options & {"name=rootless", "name=userns"}:
+            return
+        problem = (
+            "Docker runs without user namespaces, so code that escapes a "
+            "container would be root on its host. Use rootless Docker: "
+            "https://docs.docker.com/engine/security/rootless/"
+        )
+        if self.require_user_namespace:
+            raise SandboxUnavailableError(problem)
+        # Docker Desktop's host is a virtual machine, not the user's computer.
+        if not self._warned and info.get("OperatingSystem") != "Docker Desktop":
+            self._warned = True
+            logger.warning(problem)
+
+    def remove_orphans(self) -> None:
+        """Remove containers that an earlier run could not remove.
+
+        Every run starts with this. Only containers past their expiry are
+        touched, so it is safe while other factories share the daemon. Failures
+        are logged, because they do not affect the next container.
+        """
+        try:
+            listed = self._docker(
+                "ps",
+                "--all",
+                f"--filter=label={_EXPIRY_LABEL}",
+                f'--format={{{{.ID}}}} {{{{.Label "{_EXPIRY_LABEL}"}}}}',
+            )
+        except SandboxUnavailableError as exc:
+            logger.warning("Could not look for orphaned sandboxes: %s", exc)
+            return
+        if listed.returncode != 0:
+            logger.warning(
+                "Could not look for orphaned sandboxes: %s", listed.stderr.strip()
+            )
+            return
+        for line in listed.stdout.splitlines():
+            container, _, expires = line.partition(" ")
+            if expires.isdecimal() and int(expires) < time.time():
+                logger.warning("Removing orphaned sandbox %s", container)
+                self._remove(container)
+
+    def _remove(self, container: str) -> None:
+        """Remove a container and every process in it. Never raises.
+
+        An error here would hide the result or error of the run. A container
+        that stays is removed by a later run.
+        """
+        try:
+            result = self._docker("rm", "--force", "--volumes", container)
+        except SandboxUnavailableError as exc:
+            error = str(exc)
+        else:
+            error = result.stderr.strip()
+            if result.returncode == 0 or "no such container" in error.lower():
+                return
+        logger.error("Could not remove sandbox %s: %s", container, error)
+
     def run(
         self,
         workspace: Path,
@@ -81,6 +174,7 @@ class DockerBackend(SandboxBackend):
         limits: SandboxLimits,
     ) -> SandboxResult:
         self.check_available()
+        self.remove_orphans()
         name = f"factory-sandbox-{uuid.uuid4().hex}"
         try:
             created = self._docker(*self._create_arguments(name, command, limits))
@@ -122,13 +216,14 @@ class DockerBackend(SandboxBackend):
                 memory_limited=state["OOMKilled"],
             )
         finally:
-            # Also stops every process in it.
-            self._docker("rm", "--force", "--volumes", name)
+            self._remove(name)
 
     def _create_arguments(
         self, name: str, command: SandboxCommand, limits: SandboxLimits
     ) -> list[str]:
         scratch = str(_PATHS.scratch)
+        lifetime = limits.timeout_seconds + _GRACE_SECONDS
+        expires = int(time.time() + lifetime + _EXPIRY_MARGIN_SECONDS)
         env = {
             **{proxy: "" for proxy in _PROXY_VARIABLES},
             **{proxy.upper(): "" for proxy in _PROXY_VARIABLES},
@@ -140,6 +235,7 @@ class DockerBackend(SandboxBackend):
             "create",
             f"--name={name}",
             f"--label={_LABEL}",
+            f"--label={_EXPIRY_LABEL}={expires}",
             "--pull=never",
             "--interactive",
             "--network=none",
@@ -166,7 +262,7 @@ class DockerBackend(SandboxBackend):
             "-c",
             _SCRIPT,
             "sandbox",
-            f"{limits.timeout_seconds + 30:g}",
+            f"{lifetime:.3f}",
             str(_PATHS.scratch / command.report_name),
             *command.arguments(_PATHS),
         ]

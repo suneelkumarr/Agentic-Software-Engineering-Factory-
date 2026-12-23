@@ -61,13 +61,34 @@ Generated tests run in a new container each time. It has:
   `app/sandbox/base.py` holds the defaults: 120 seconds, 1 MB of output, 512 MB
   of memory, 1 CPU, 128 processes and 128 MB of disk.
 
-The container is removed afterwards, with every process in it. It shares your
-machine's kernel, so it is not as strong as a virtual machine.
+The container is removed afterwards, with every process in it. If that fails, it
+is logged and a later run removes the container once it has expired. A container
+shares your machine's kernel, so it is not as strong as a virtual machine.
+
+### Protect the Docker daemon
+
+Whoever controls a normal Docker daemon is effectively root on its machine.
+
+- On Linux, prefer [rootless Docker](https://docs.docker.com/engine/security/rootless/)
+  and set `SANDBOX_REQUIRE_USERNS=1`. Code that escapes a container is then an
+  ordinary user, not root. Without user namespaces the factory logs a warning.
+- Only the factory process should reach the daemon. Do not add other accounts to
+  the `docker` group or open the daemon to the network.
+- Never pass the Docker socket to an agent or into a container. The sandbox does
+  not mount it.
+
+### Update the image
+
+The base image and every package are pinned, so rebuilding gives the same
+packages. Dependabot proposes updates each week. CI tests them, and scans the
+image weekly and on every change for serious vulnerabilities that have a fix.
+Run the build command again after you pull a change to `app/sandbox/image`.
 
 | Variable | Meaning |
 | --- | --- |
 | `SANDBOX_BACKEND` | `docker` (default) or `local` |
 | `SANDBOX_IMAGE` | Image to use, by default `software-factory-sandbox` |
+| `SANDBOX_REQUIRE_USERNS` | `1` refuses a Docker daemon without user namespaces |
 
 `local` runs the code as your user, with your file and network access, and
 applies only the time and output limits. Use it only for code you trust. The
