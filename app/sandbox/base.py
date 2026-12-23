@@ -1,3 +1,4 @@
+import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, fields
 from pathlib import Path, PurePath
@@ -15,6 +16,18 @@ class SandboxUnavailableError(SandboxError):
     """The sandbox cannot run code until someone fixes its setup."""
 
 
+# Smallest and largest accepted value of each limit. The largest ones only
+# catch mistakes, such as bytes given as megabytes.
+_RANGES: dict[str, tuple[float, float]] = {
+    "timeout_seconds": (0.1, 86_400),
+    "output_bytes": (1, 100_000_000),
+    "memory_mb": (16, 1_048_576),
+    "cpus": (0.01, 1024),
+    "processes": (1, 100_000),
+    "disk_mb": (1, 1_048_576),
+}
+
+
 @dataclass(frozen=True)
 class SandboxLimits:
     timeout_seconds: float = 120.0
@@ -27,8 +40,17 @@ class SandboxLimits:
 
     def __post_init__(self) -> None:
         for limit in fields(self):
-            if getattr(self, limit.name) <= 0:
-                raise ValueError(f"{limit.name} must be positive")
+            value = getattr(self, limit.name)
+            accepted = (int, float) if limit.type is float else (int,)
+            # bool is a kind of int in Python.
+            if isinstance(value, bool) or not isinstance(value, accepted):
+                kind = "a number" if limit.type is float else "a whole number"
+                raise TypeError(f"{limit.name} must be {kind}, not {value!r}")
+            low, high = _RANGES[limit.name]
+            if not math.isfinite(value) or not low <= value <= high:
+                raise ValueError(
+                    f"{limit.name} must be between {low} and {high}, not {value!r}"
+                )
 
 
 @dataclass(frozen=True)

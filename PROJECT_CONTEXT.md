@@ -377,6 +377,7 @@ app/
 
 tests/                 unit tests per package, plus test_pipeline.py (end to end)
 .github/workflows/     CI on Python 3.12, with Docker, plus Windows checks
+                      and a vulnerability scan of the sandbox image
 ```
 
 ## 14.1 Build history
@@ -465,6 +466,16 @@ Decisions:
     ownership problems.
 -   Output is limited while it is read. pytest's capture is off because it
     writes to a temporary file that this limit does not see.
+-   Controlling a normal Docker daemon amounts to root on its machine. The
+    factory warns when the daemon has no user namespaces, and refuses it
+    with `SANDBOX_REQUIRE_USERNS=1`. This is not the default, because most
+    installations would then not work.
+-   Limits are checked for type, finiteness and range, not only sign.
+-   A cleanup failure is logged and never replaces the result or error of
+    the run. Containers carry an expiry time, and each run first removes
+    expired ones, so other factories on the same daemon are not affected.
+-   The image is pinned by digest and package hash. Dependabot proposes
+    updates; a separate workflow scans the image weekly and on change.
 -   A container shares the host's kernel. Running it under gVisor or in a
     virtual machine would be the next step for stronger isolation.
 
