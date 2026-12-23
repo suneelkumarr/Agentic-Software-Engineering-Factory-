@@ -46,7 +46,8 @@ class PricedModel(LanguageModel):
         if self.error:
             raise self.error
         text = self.inner.generate(request).text if self.inner else "{}"
-        return ModelResponse(text, "priced", cost_usd=self.cost)
+        name = self.inner.name if self.inner else "priced"
+        return ModelResponse(text, name, cost_usd=self.cost)
 
 
 def test_real_costs_add_up_across_agents():
