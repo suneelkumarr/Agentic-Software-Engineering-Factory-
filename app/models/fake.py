@@ -25,6 +25,8 @@ class FakeModel(LanguageModel):
                 script, ModelError("FakeModel has no replies left")
             )
         self.requests: list[ModelRequest] = []
+        # Reported as the model that answered.
+        self.name = "fake"
 
     def generate(self, request: ModelRequest) -> ModelResponse:
         self.requests.append(request)
@@ -33,6 +35,6 @@ class FakeModel(LanguageModel):
             raise reply
         return ModelResponse(
             text=reply,
-            model="fake",
+            model=self.name,
             usage={"input_tokens": 1, "output_tokens": 1},
         )

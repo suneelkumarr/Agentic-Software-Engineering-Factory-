@@ -1,11 +1,13 @@
 """DONE needs independent evidence: the agents, the gate and their order."""
 
 import json
+from dataclasses import replace
 
 import pytest
 
 from app.agents.developer import DeveloperAgent
 from app.agents.registry import AgentRegistry
+from app.agents.reviewer import ReviewerAgent, SecurityAgent
 from app.models import FakeModel, ModelConfigurationError, ModelUnavailableError
 from app.orchestrator.delivery import VerifiedDelivery
 from app.orchestrator.engine import Orchestrator
@@ -225,11 +227,16 @@ def test_a_coding_agent_cannot_be_its_own_judge(tmp_path):
     assert "code_review" in record.error
 
 
-def test_code_changed_after_a_check_does_not_pass(tmp_path):
+def change_code(root):
+    (path,) = root.glob("ws/*/calc.py")
+    path.write_text("def add(a, b):\n    return 0\n")
+
+
+def test_code_changed_after_the_tests_does_not_pass(tmp_path):
     class Tampering(LocalProcessBackend):
         def run(self, workspace, command, limits):
             result = super().run(workspace, command, limits)
-            (workspace / "calc.py").write_text("def add(a, b):\n    return 0\n")
+            change_code(tmp_path)
             return result
 
     record = deliver(
@@ -241,6 +248,86 @@ def test_code_changed_after_a_check_does_not_pass(tmp_path):
 
     assert record.status == TaskStatus.FAILED
     assert "ran on different code" in record.error
+
+
+def test_code_changed_during_the_reviews_does_not_pass(tmp_path):
+    class Slow(SecurityAgent):
+        def execute(self, task, context):
+            change_code(tmp_path)
+            return super().execute(task, context)
+
+    factory = FakeFactory()
+    agents = [a for a in factory.agents() if a.name != "security"]
+    agents.append(Slow(factory.models["security"]))
+    record = deliver(tmp_path, factory, agents, max_rounds=1)
+
+    assert record.status == TaskStatus.FAILED
+    for check in REQUIRED_CHECKS:
+        assert f"{check} ran on different code" in record.error
+
+
+def test_an_earlier_round_is_no_evidence_for_the_next(tmp_path):
+    """Good code that passed its tests, then wrong code with good reviews."""
+    factory = FakeFactory(
+        developer=[GOOD_CODE, WRONG_CODE],
+        reviewer=[FakeFactory.review(met=False), FakeFactory.review()],
+    )
+    record = deliver(tmp_path, factory, max_rounds=2)
+
+    assert record.status == TaskStatus.FAILED
+    assert factory.calls("reviewer") == 1
+
+
+class ManyRoles(ReviewerAgent):
+    """A reviewer that also offers the security review."""
+
+    def __init__(self, model, *capabilities):
+        super().__init__(model)
+        self._manifest = replace(self._manifest, capabilities=capabilities)
+
+
+def test_one_agent_cannot_fill_two_roles(tmp_path):
+    factory = FakeFactory()
+    agents = [a for a in factory.agents() if a.name not in ("reviewer", "security")]
+    both = ManyRoles(
+        factory.models["reviewer"], "code_review", "security_review"
+    )
+    record = deliver(tmp_path, factory, [*agents, both])
+
+    assert record.status == TaskStatus.BLOCKED
+    assert "a different agent for each" in record.error
+    assert all(model.requests == [] for model in factory.models.values())
+
+
+def test_an_agent_with_two_capabilities_gets_the_role_nobody_else_has(tmp_path):
+    factory = FakeFactory()
+    agents = [a for a in factory.agents() if a.name != "reviewer"]
+    # Listed first, so taking the first match for each role would fail.
+    both = ManyRoles(
+        factory.models["reviewer"], "security_review", "code_review"
+    )
+    record = deliver(tmp_path, factory, [both, *agents])
+
+    assert record.status == TaskStatus.DONE, record.error
+    roles = record.output["verification"]["roles"]
+    assert roles["code_review"] == "reviewer"
+    assert roles["security_review"] == "security"
+
+
+@pytest.mark.parametrize("checker, independent", [("other", True), ("fake", False)])
+def test_the_record_says_whether_another_model_checked(
+    tmp_path, checker, independent
+):
+    factory = FakeFactory()
+    for name, model in factory.models.items():
+        if name != "developer":
+            model.name = checker
+    record = deliver(tmp_path, factory)
+
+    verification = record.output["verification"]
+    assert verification["models"]["developer"] == ["fake"]
+    assert verification["models"]["security"] == [checker]
+    assert verification["checked_by_other_models"] is independent
 
 
 def test_gate_needs_every_check_on_the_same_code():
