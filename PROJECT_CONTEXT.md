@@ -364,7 +364,8 @@ app/
 ├── schemas/           task, context, result, record, agent manifest
 ├── agents/            contract, typed errors, registry, developer agent and
 │                      the requirements, tester, reviewer and security agents
-├── models/            model interface, Claude adapter, fake for tests
+├── live_run.py        one small live task within a cost limit
+├── models/            model interface, Claude adapter, prices, budget, fake
 ├── sandbox/           runs untrusted code with limits: Docker and local
 ├── verification/      pytest and acceptance runners, contracts, quality gate
 ├── orchestrator/      runs one attempt, with its checks, and records it
@@ -398,7 +399,8 @@ order, which differs from the original plan for Days 5 to 7.
 -   Real developer agent: model interface, Claude adapter, verification.
 -   Day 9: secure execution runtime (section 14.4).
 -   Day 10: independent verification and quality gate (section 14.5).
--   Day 11: verification trust hardening (section 14.5).
+-   Day 11: verification trust hardening (section 14.5) and a cost limit for
+    model calls (section 14.6).
 
 ## 14.2 Runtime behavior
 
@@ -433,7 +435,8 @@ transport. No live call has been verified yet.
 
 ## 14.3 Known gaps
 
-1.  One model provider, without routing, budgets or cost limits.
+1.  One model provider, without routing. The budget is per process and in
+    memory, with no limits per task or per day.
 2.  The checking agents are models. They can miss defects, and a different
     model than the developer agent's (the default) lowers that risk without
     removing it. A wrong hidden case makes
@@ -538,6 +541,27 @@ Trust hardening (Day 11):
     refusal.
 -   The developer agent is still told the inputs of cases that failed. Without
     them it could not fix much. It never learns the expected results.
+
+## 14.6 Cost limit
+
+`ModelBudget` counts the cost of every model call, and `BudgetedModel` puts an
+agent's calls under it. `create_application()` gives all default agents one budget,
+from `MODEL_BUDGET_USD`, by default $5. The README describes the behavior.
+
+Decisions:
+
+-   **Reserve the worst case before a call.** Adding up costs afterwards would
+    let one long answer exceed the limit. The prompt is counted as one token per
+    byte, which is always enough and needs no extra request.
+-   **An unknown cost counts in full.** Failed and refused calls can be billed
+    too, so errors carry their cost. A refusal is counted even where Anthropic
+    does not charge for it.
+-   **There is always a budget**, and an invalid value or a model without a known
+    price stops the task instead of running without a limit.
+-   A used-up budget makes the task BLOCKED, which is never retried, because a
+    person has to decide about spending more.
+-   The first live run is `python -m app.live_run --yes`. The user starts it, with
+    their own key.
 
 # 15. Agent contract and lifecycle (Day 2)
 

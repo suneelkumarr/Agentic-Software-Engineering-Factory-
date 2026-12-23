@@ -6,6 +6,7 @@ from app.agents.errors import (
 )
 from app.agents.registry import AgentRegistry
 from app.artifacts.manifest import ArtifactManifest
+from app.models.budget import ModelBudget
 from app.orchestrator.delivery import CODE_CAPABILITY, VerifiedDelivery
 from app.repositories.base import ExecutionRepository
 from app.repositories.in_memory import InMemoryExecutionRepository
@@ -34,18 +35,25 @@ class Orchestrator:
         repository: ExecutionRepository | None = None,
         workspace_manager: WorkspaceManager | None = None,
         delivery: VerifiedDelivery | None = None,
+        budget: ModelBudget | None = None,
     ):
-        """Without a delivery, agents that write code are BLOCKED."""
+        """Without a delivery, agents that write code are BLOCKED.
+
+        With the budget that the agents' models use, each record's
+        output["cost"] shows what the attempt cost, also when it failed.
+        """
         self.registry = registry
         self.repository = (
             repository or InMemoryExecutionRepository()
         )
         self.workspace_manager = workspace_manager
         self.delivery = delivery
+        self.budget = budget
 
     def execute(self, task: TaskRequest) -> ExecutionRecord:
 
         state_machine = WorkflowStateMachine()
+        first_call = len(self.budget.calls) if self.budget else 0
 
         context = AgentContext(
             task_id=task.task_id,
@@ -157,6 +165,11 @@ class Orchestrator:
             )
 
         finally:
+            if self.budget is not None:
+                record.output = {
+                    **record.output,
+                    "cost": self.budget.report(first_call),
+                }
             record.completed_at = utc_now()
             self.repository.update(record)
 

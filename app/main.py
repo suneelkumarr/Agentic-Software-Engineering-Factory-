@@ -11,6 +11,10 @@ from app.agents.reviewer import ReviewerAgent, SecurityAgent
 from app.agents.tester import TesterAgent
 from app.core.config import settings
 from app.models import (
+    BudgetedModel,
+    LanguageModel,
+    ModelBudget,
+    create_budget_from_env,
     create_model_from_env,
     create_verification_model_from_env,
 )
@@ -34,16 +38,29 @@ def create_application(
     retry_policy: RetryPolicy | None = None,
     clock: Callable[[], datetime] = utc_now,
     sleep: Callable[[float], None] = time.sleep,
+    budget: ModelBudget | None = None,
 ) -> Pipeline:
+    """Connect everything.
+
+    All default agents share the budget, which MODEL_BUDGET_USD sets when it is
+    not given. With your own agents, wrap their models in BudgetedModel.
+    """
 
     if agents is None:
+        budget = budget or create_budget_from_env()
+
+        def limited(
+            model: LanguageModel | None, agent: str
+        ) -> LanguageModel | None:
+            return model and BudgetedModel(model, budget, agent)
+
         checking_model = create_verification_model_from_env()
         agents = [
-            RequirementsAgent(checking_model),
-            TesterAgent(checking_model),
-            DeveloperAgent(create_model_from_env()),
-            ReviewerAgent(checking_model),
-            SecurityAgent(checking_model),
+            RequirementsAgent(limited(checking_model, "requirements")),
+            TesterAgent(limited(checking_model, "tester")),
+            DeveloperAgent(limited(create_model_from_env(), "developer")),
+            ReviewerAgent(limited(checking_model, "reviewer")),
+            SecurityAgent(limited(checking_model, "security")),
         ]
 
     registry = AgentRegistry()
@@ -55,6 +72,7 @@ def create_application(
         repository=SQLiteExecutionRepository(str(database_path)),
         workspace_manager=LocalWorkspaceManager(workspace_root),
         delivery=VerifiedDelivery(registry),
+        budget=budget,
     )
 
     # The queue and worker must share one policy and one dead-letter queue.
