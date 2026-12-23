@@ -1,11 +1,18 @@
 from app.models.base import (
+    CostBound,
     LanguageModel,
     ModelMessage,
     ModelRequest,
     ModelResponse,
 )
+from app.models.budget import (
+    BudgetedModel,
+    ModelBudget,
+    create_budget_from_env,
+)
 from app.models.claude import ClaudeModel
 from app.models.errors import (
+    ModelBudgetExceededError,
     ModelConfigurationError,
     ModelError,
     ModelOutputError,
@@ -20,9 +27,13 @@ from app.models.factory import (
 from app.models.fake import FakeModel
 
 __all__ = [
+    "BudgetedModel",
     "ClaudeModel",
+    "CostBound",
     "FakeModel",
     "LanguageModel",
+    "ModelBudget",
+    "ModelBudgetExceededError",
     "ModelConfigurationError",
     "ModelError",
     "ModelMessage",
@@ -32,6 +43,7 @@ __all__ = [
     "ModelRequest",
     "ModelResponse",
     "ModelUnavailableError",
+    "create_budget_from_env",
     "create_model_from_env",
     "create_verification_model_from_env",
 ]

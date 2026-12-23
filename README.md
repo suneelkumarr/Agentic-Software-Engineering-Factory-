@@ -37,8 +37,18 @@ developer tasks are `BLOCKED` before any model call is made.
 docker build -t software-factory-sandbox app/sandbox/image
 ```
 
-Run the sample task, which makes paid model calls (at least five, see
-[Verification](#verification)):
+Try one small task against the live model. The first command checks the setup and
+spends nothing. The second one makes paid model calls (at least five, see
+[Verification](#verification)) and prints what each agent cost. It stops before it
+exceeds $2, unless you set another limit with `--budget`.
+
+```
+python -m app.live_run
+python -m app.live_run --yes
+```
+
+Run the sample task, which also makes paid calls, within the
+[cost limit](#cost-limit):
 
 ```
 python -m app.main
@@ -52,6 +62,27 @@ python -m pytest -v
 
 The tests of the Docker sandbox are skipped when Docker or the image is missing.
 Set `REQUIRE_DOCKER_SANDBOX=1` to make them fail instead, as CI does.
+
+## Cost limit
+
+All agents share one budget, $5 unless you set `MODEL_BUDGET_USD`. It covers every
+model call of the process: all tasks, correction rounds, retries and failed calls.
+Restarting the process starts a new budget.
+
+Before each call, the factory reserves the most that the call can cost, given the
+length of the prompt and the longest possible answer. When that does not fit, it
+allows a shorter answer. When less than 16,000 tokens would fit, it makes no call,
+and the task is `BLOCKED`. So a task can stop with some money left. After the call,
+the real cost replaces the reservation. If Claude did not report it, for example
+because the connection broke, the full reservation counts as spent.
+
+`record.output["cost"]` shows the cost of each attempt, per agent, also for failed
+attempts. The prices are list prices in `app/models/pricing.py`, with the date they
+were checked. A model without a price there is not called. The amounts are the
+factory's own calculation; the [Claude Console](https://platform.claude.com/) shows
+the real bill. As a second safeguard, buy a small amount of credit there and leave
+automatic reloading off. One case is not covered: when a request times out, the
+Anthropic SDK repeats it, and both could be billed.
 
 ## Sandbox
 
@@ -193,7 +224,8 @@ Workspaces are not deleted automatically.
 | `app/main.py` | Builds the application and runs the sample task |
 | `app/pipeline.py` | Submits tasks and runs the worker until idle |
 | `app/agents` | Agent contract, registry, and the requirements, tester, developer, reviewer and security agents |
-| `app/models` | Model interface, Claude adapter and a fake for tests |
+| `app/live_run.py` | Runs one small task against the live model |
+| `app/models` | Model interface, Claude adapter, prices, budget and a fake for tests |
 | `app/sandbox` | Runs generated code with limits, in Docker or locally |
 | `app/verification` | Test runners, contracts between the checking agents, and the quality gate |
 | `app/orchestrator` | Runs one attempt, with its checks, and records the outcome |
@@ -218,7 +250,9 @@ Workspaces are not deleted automatically.
 - The application runs one worker in one process.
 - The sandbox covers the tests of generated code. Nothing protects you when you
   run code from a workspace yourself.
-- There is no API, model routing or budgets, MCP integration or multi-agent planning.
+- The budget is kept in memory and shared by all tasks of a process. There are no
+  limits per task or per day.
+- There is no API, model routing, MCP integration or multi-agent planning.
 
 See [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) for the design, decisions and
 roadmap.
