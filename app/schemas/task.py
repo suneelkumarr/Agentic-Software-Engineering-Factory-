@@ -28,6 +28,8 @@ class AgentContext:
     workspace_path: Path | None = None
     # Manages workspace_path, under this execution_id.
     workspace_manager: WorkspaceManager | None = None
+    # What earlier steps hand to this agent, and all that it may know of them.
+    inputs: dict[str, Any] = field(default_factory=dict)
 
 @dataclass
 class TaskRequest:

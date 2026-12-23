@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,9 @@ Files you leave out are removed.
 - Paths are relative to the workspace root, which is on the import path.
 - Name test files test_*.py. Do not write a conftest.py.
 - Use only the standard library and pytest. Nothing else is installed.
+- When acceptance criteria and a public interface are given, implement them \
+exactly. Independent tests that you cannot see and reviewers check them \
+afterwards, so solve the general problem rather than the examples you know of.
 - Tests must not need the network, credentials or user input.
 - Tests run in a sandbox with limited time, memory, disk and output. Files \
 they create belong in pytest's tmp_path.
@@ -50,7 +54,12 @@ class DeveloperAgent(BaseAgent):
 
     The model proposes files, which are written to the execution's workspace
     and tested. Failures go back to the model for a bounded number of attempts.
-    DONE always means that the generated tests ran and passed.
+    DONE means that the agent's own tests passed. That is its claim, not proof:
+    the same model wrote the tests, and the code can falsify their report. The
+    independent checks in VerifiedDelivery decide about the execution.
+
+    With "files" and "problems" in the context's inputs, it continues from that
+    code and fixes the problems.
     """
 
     def __init__(
@@ -102,8 +111,14 @@ class DeveloperAgent(BaseAgent):
             return self._blocked(str(exc))
 
         workspace = Path(context.workspace_path)
-        messages = [ModelMessage("user", task.description)]
-        written: dict[str, str] = {}
+        messages = [ModelMessage("user", self._describe(task, context))]
+        written: dict[str, str] = dict(context.inputs.get("files", {}))
+        if written:
+            messages += self._feedback(
+                self._as_answer(written),
+                "Independent checks found these problems:\n\n"
+                + "\n\n".join(context.inputs["problems"]),
+            )
         report: TestReport | None = None
         problem = ""
         output: dict[str, Any] = {
@@ -179,6 +194,25 @@ class DeveloperAgent(BaseAgent):
             f"No verified code after {self._max_attempts} attempts. {problem}",
             "VerificationFailedError",
             output,
+        )
+
+    @staticmethod
+    def _describe(task: TaskRequest, context: AgentContext) -> str:
+        requirements = context.inputs.get("requirements")
+        if requirements is None:
+            return task.description
+        return f"{task.description}\n\n{requirements.describe()}"
+
+    @staticmethod
+    def _as_answer(files: dict[str, str]) -> str:
+        return json.dumps(
+            {
+                "summary": "The current code",
+                "files": [
+                    {"path": path, "content": content}
+                    for path, content in files.items()
+                ],
+            }
         )
 
     @staticmethod
