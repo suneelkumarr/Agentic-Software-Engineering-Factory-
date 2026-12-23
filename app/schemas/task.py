@@ -97,6 +97,7 @@ class ExecutionRecord:
     output: dict[str, Any] = field(default_factory=dict)
     error: str | None = None
     error_type: str | None = None
+    state_history: list[dict] = field(default_factory=list)
 
     @property
     def duration_seconds(self) -> float | None:

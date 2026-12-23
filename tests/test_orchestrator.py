@@ -68,4 +68,55 @@ def test_orchestrator_records_agent_failure():
     result = orchestrator.execute(task)
 
     assert result.status == TaskStatus.FAILED
-    assert "Agent execution failed" in result.error
+    assert "Agent execution failed" in result.error 
+
+def test_orchestrator_records_state_history():
+
+    orchestrator = create_orchestrator()
+
+    task = TaskRequest("Build refund API", "developer")
+    result = orchestrator.execute(task)
+
+    assert result.status == TaskStatus.DONE
+    assert len(result.state_history) == 2
+
+    assert result.state_history[0]["from_status"] == "PENDING"
+    assert result.state_history[0]["to_status"] == "RUNNING"
+
+    assert result.state_history[1]["from_status"] == "RUNNING"
+    assert result.state_history[1]["to_status"] == "DONE"
+
+def test_unknown_agent_is_blocked_without_running():
+
+    orchestrator = create_orchestrator()
+
+    task = TaskRequest("Build scanner", "security")
+    result = orchestrator.execute(task)
+
+    assert result.status == TaskStatus.BLOCKED
+    assert result.started_at is None
+    assert len(result.state_history) == 1
+
+    assert result.state_history[0]["from_status"] == "PENDING"
+    assert result.state_history[0]["to_status"] == "BLOCKED"
+
+def test_failed_agent_has_running_to_failed_history():
+
+    class BrokenAgent(DeveloperAgent):
+
+        def execute(self, task, context):
+            raise RuntimeError("Execution failure")
+
+    registry = AgentRegistry()
+    registry.register(BrokenAgent())
+
+    orchestrator = Orchestrator(registry)
+
+    task = TaskRequest("Test failure", "developer")
+    result = orchestrator.execute(task)
+
+    assert result.status == TaskStatus.FAILED
+    assert len(result.state_history) == 2
+
+    assert result.state_history[1]["from_status"] == "RUNNING"
+    assert result.state_history[1]["to_status"] == "FAILED"

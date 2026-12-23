@@ -15,3 +15,9 @@ class AgentExecutionError(AgentError):
 
 class InvalidAgentResultError(AgentError):
     """Agent returned an invalid result."""
+
+class WorkflowError(Exception):
+    """Base exception for workflow-related errors."""
+
+class WorkflowTransitionError(WorkflowError):
+    """Raised when a workflow state transition is invalid."""
