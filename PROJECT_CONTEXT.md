@@ -364,7 +364,8 @@ app/
 ├── schemas/           task, context, result, record, agent manifest
 ├── agents/            contract, typed errors, registry, developer agent
 ├── models/            model interface, Claude adapter, fake for tests
-├── verification/      runs the tests of generated code
+├── sandbox/           runs untrusted code with limits: Docker and local
+├── verification/      runs the tests of generated code in a sandbox
 ├── orchestrator/      runs one attempt and records it
 ├── workflow/          status state machine
 ├── repositories/      execution records: SQLite and in-memory
@@ -375,7 +376,7 @@ app/
 └── artifacts/         manifest with SHA-256 hashes
 
 tests/                 unit tests per package, plus test_pipeline.py (end to end)
-.github/workflows/     CI on Python 3.12
+.github/workflows/     CI on Python 3.12, with Docker, plus Windows checks
 ```
 
 ## 14.1 Build history
@@ -393,6 +394,7 @@ order, which differs from the original plan for Days 5 to 7.
 -   Day 8: isolated workspaces and artifact manifest.
 -   Pipeline wiring: `app/main.py` connects all of the above.
 -   Real developer agent: model interface, Claude adapter, verification.
+-   Day 9: secure execution runtime (section 14.4).
 
 ## 14.2 Runtime behavior
 
@@ -415,7 +417,7 @@ An answer the provider interrupted counts as an outage. The agent writes
 through the workspace manager that the orchestrator puts in `AgentContext`.
 
 -   `DONE`: the generated tests ran and passed.
--   `BLOCKED`: no model, workspace or valid credentials.
+-   `BLOCKED`: no model, workspace, sandbox or valid credentials.
 -   `FAILED`: a refusal or no passing tests, which is not retried, or a
     temporary provider outage, which is.
 
@@ -431,13 +433,44 @@ transport. No live call has been verified yet.
     are lost when the process stops.
 4.  The application runs a single worker in one process.
 5.  No agent timeout or cancellation.
-6.  Workspaces are separate directories, not sandboxes, and are never
-    cleaned up automatically. Generated tests run as the current user,
-    with file and network access.
+6.  Workspaces are never cleaned up automatically.
 7.  No idempotency keys for external operations.
 8.  No structured logging, metrics or traces beyond execution records.
 9.  No API/UI, MCP Gateway, policy/approval engine or evaluation
     framework.
+
+10. The test results come from the process that ran the generated code,
+    so hostile code can forge them. The sandbox contains such code, but
+    does not make its results trustworthy.
+
+## 14.4 Secure execution runtime (Day 9)
+
+`SandboxBackend` runs a Python command on a workspace and returns its exit
+code, output and one report file. `PytestRunner` depends only on it.
+
+-   `DockerBackend` (default): a new container per run without network,
+    capabilities, a writable system or host mounts. Files go in as a tar
+    stream to a size-limited memory file system, and only output and the
+    report come back, each with a size limit. Changes to the workspace
+    are discarded.
+-   `LocalProcessBackend`: a plain subprocess with time and output limits.
+    Not isolation. It must be chosen with `SANDBOX_BACKEND=local`.
+
+Decisions:
+
+-   A missing or incomplete sandbox blocks the task before any model call.
+    There is no fallback to the local backend.
+-   Copying files in, rather than mounting the workspace, bounds disk use,
+    keeps generated code from planting links on the host and avoids file
+    ownership problems.
+-   Output is limited while it is read. pytest's capture is off because it
+    writes to a temporary file that this limit does not see.
+-   A container shares the host's kernel. Running it under gVisor or in a
+    virtual machine would be the next step for stronger isolation.
+
+On Windows the local backend uses a job object to stop child processes. On
+POSIX it stops the process group, which a process can leave by starting its
+own session; in the Docker backend it cannot get away.
 
 # 15. Agent contract and lifecycle (Day 2)
 
@@ -499,8 +532,8 @@ Still open from the original Phase 1 plan:
 -   Developer agent with real coding-tool integration.
 -   Tester and reviewer agents.
 -   Evidence-backed completion.
--   Controlled workspace execution (per-attempt directories are in place;
-    sandboxing is not).
+-   Controlled workspace execution (in place: per-attempt directories and
+    a Docker sandbox for generated tests).
 
 ## Phase 3 --- Shared intelligence and integrations
 

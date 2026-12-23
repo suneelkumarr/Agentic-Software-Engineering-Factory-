@@ -14,6 +14,7 @@ from app.models import (
 )
 from app.orchestrator.engine import Orchestrator
 from app.queue.in_memory import InMemoryTaskQueue
+from app.sandbox import SandboxLimits, SandboxUnavailableError
 from app.schemas.task import AgentContext, TaskRequest, TaskStatus
 from app.verification import PytestRunner
 from app.workers.worker import Worker
@@ -111,7 +112,7 @@ def test_failed_when_tests_hang(tmp_path):
         tmp_path,
         [reply(files)],
         max_attempts=1,
-        test_runner=PytestRunner(timeout_seconds=2),
+        test_runner=PytestRunner(limits=SandboxLimits(timeout_seconds=2)),
     )
 
     assert record.status == TaskStatus.FAILED
@@ -310,3 +311,17 @@ def test_blocked_without_a_workspace():
 
     assert result.status == TaskStatus.BLOCKED
     assert model.requests == []
+
+
+@pytest.mark.parametrize("fails_on", ["check_available", "run"])
+def test_blocked_without_a_working_sandbox(tmp_path, monkeypatch, fails_on):
+    def unavailable(*args):
+        raise SandboxUnavailableError("Docker is not available.")
+
+    monkeypatch.setattr(PytestRunner, fails_on, unavailable)
+    record, model, _ = run(tmp_path, [reply(GOOD)])
+
+    assert record.status == TaskStatus.BLOCKED
+    assert record.error == "Docker is not available."
+    # No model call is paid for when the problem is known up front.
+    assert len(model.requests) == (0 if fails_on == "check_available" else 1)

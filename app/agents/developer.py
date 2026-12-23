@@ -16,6 +16,7 @@ from app.models.errors import (
     ModelOutputTruncatedError,
     ModelUnavailableError,
 )
+from app.sandbox import SandboxUnavailableError
 from app.schemas.task import (
     AgentContext,
     AgentResult,
@@ -39,6 +40,8 @@ Files you leave out are removed.
 - Name test files test_*.py. Do not write a conftest.py.
 - Use only the standard library and pytest. Nothing else is installed.
 - Tests must not need the network, credentials or user input.
+- Tests run in a sandbox with limited time, memory, disk and output. Files \
+they create belong in pytest's tmp_path.
 """
 
 
@@ -92,6 +95,11 @@ class DeveloperAgent(BaseAgent):
         manager = context.workspace_manager
         if context.workspace_path is None or manager is None:
             return self._blocked("The developer agent needs a workspace")
+        try:
+            # Checked first, so that no model call is paid for in vain.
+            self._test_runner.check_available()
+        except SandboxUnavailableError as exc:
+            return self._blocked(str(exc))
 
         workspace = Path(context.workspace_path)
         messages = [ModelMessage("user", task.description)]
@@ -144,7 +152,12 @@ class DeveloperAgent(BaseAgent):
                     manager, context.execution_id, proposal.files, written
                 )
                 written = proposal.files
-                report = self._test_runner.run(workspace, proposal.test_paths)
+                try:
+                    report = self._test_runner.run(
+                        workspace, proposal.test_paths
+                    )
+                except SandboxUnavailableError as exc:
+                    return self._blocked(str(exc), output)
                 output.update(
                     summary=proposal.summary,
                     files=sorted(proposal.files),
