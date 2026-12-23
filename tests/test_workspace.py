@@ -176,3 +176,24 @@ def test_symlink_pointing_outside_workspace_is_rejected(tmp_path):
 
     with pytest.raises(WorkspaceSecurityError):
         manager.resolve_path("execution-sym", "leak.txt")
+
+
+def test_symlink_alias_targeting_another_workspace_is_rejected(tmp_path):
+    manager = LocalWorkspaceManager(root_dir=tmp_path / "workspaces")
+    ws1 = manager.create_workspace("execution-001")
+    manager.write_file("execution-001", "keep.txt", "important")
+
+    alias = manager.root_dir / "execution-002"
+    try:
+        alias.symlink_to(ws1, target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlink creation requires elevated privileges on this host")
+
+    with pytest.raises(WorkspaceSecurityError):
+        manager.get_workspace("execution-002")
+
+    with pytest.raises(WorkspaceSecurityError):
+        manager.cleanup_workspace("execution-002")
+
+    assert ws1.is_dir()
+    assert manager.read_file("execution-001", "keep.txt") == "important"

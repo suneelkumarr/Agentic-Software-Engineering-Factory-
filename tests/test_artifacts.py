@@ -65,6 +65,9 @@ def test_artifact_metadata_validation():
         ArtifactEntry(path="a.txt", size_bytes=10, sha256="short")
 
     with pytest.raises(ValueError):
+        ArtifactEntry(path="a.txt", size_bytes=10, sha256="z" * 64)
+
+    with pytest.raises(ValueError):
         ArtifactManifest(execution_id="", workspace_path="/tmp/ws")
 
     with pytest.raises(TypeError):

@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import shutil
 
@@ -37,7 +38,12 @@ class LocalWorkspaceManager(WorkspaceManager):
 
     def _workspace_dir(self, execution_id: str) -> Path:
         cleaned = self._validate_execution_id(execution_id)
-        candidate = (self.root_dir / cleaned).resolve()
+        raw_candidate = self.root_dir / cleaned
+        if raw_candidate.is_symlink():
+            raise WorkspaceSecurityError(
+                f"Workspace cannot be a symlink: {execution_id}"
+            )
+        candidate = raw_candidate.resolve()
         if candidate.parent != self.root_dir:
             raise WorkspaceSecurityError(
                 f"Workspace escapes root_dir: {execution_id}"
@@ -77,6 +83,17 @@ class LocalWorkspaceManager(WorkspaceManager):
                 f"Absolute paths are not allowed inside workspace: {relative_path}"
             )
 
+        # Check every intermediate segment for symlinks to avoid alias escapes.
+        current = workspace
+        for part in rel.parts:
+            if part in ("", "."):
+                continue
+            current = current / part
+            if current.is_symlink():
+                raise WorkspaceSecurityError(
+                    f"Symlink is not allowed inside workspace: {relative_path}"
+                )
+
         resolved = (workspace / rel).resolve()
         try:
             resolved.relative_to(workspace)
@@ -95,7 +112,22 @@ class LocalWorkspaceManager(WorkspaceManager):
     ) -> Path:
         target = self.resolve_path(execution_id, relative_path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+        if target.is_symlink():
+            raise WorkspaceSecurityError(
+                f"Cannot write to symlink inside workspace: {relative_path}"
+            )
+
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(target, flags, 0o644)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(content)
+        except Exception:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
         return target
 
     def read_file(
@@ -104,22 +136,41 @@ class LocalWorkspaceManager(WorkspaceManager):
         relative_path: str | Path,
     ) -> str:
         target = self.resolve_path(execution_id, relative_path)
+        if target.is_symlink():
+            raise WorkspaceSecurityError(
+                f"Cannot read symlink inside workspace: {relative_path}"
+            )
         if not target.is_file():
             raise FileNotFoundError(
                 f"File not found in workspace: {relative_path}"
             )
-        return target.read_text(encoding="utf-8")
+
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(target, flags)
+        try:
+            with os.fdopen(fd, "r", encoding="utf-8") as fh:
+                return fh.read()
+        except Exception:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
 
     def list_files(self, execution_id: str) -> list[str]:
         workspace = self.get_workspace(execution_id)
         files = [
             path.relative_to(workspace).as_posix()
             for path in workspace.rglob("*")
-            if path.is_file()
+            if path.is_file() and not path.is_symlink()
         ]
         files.sort()
         return files
 
     def cleanup_workspace(self, execution_id: str) -> None:
         workspace = self.get_workspace(execution_id)
+        if workspace.is_symlink():
+            raise WorkspaceSecurityError(
+                f"Cannot cleanup symlinked workspace: {execution_id}"
+            )
         shutil.rmtree(workspace)

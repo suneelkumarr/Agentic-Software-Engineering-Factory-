@@ -8,17 +8,6 @@ from typing import Any
 from app.schemas.task import utc_now
 from app.workspaces.errors import WorkspaceSecurityError
 
-from dataclasses import dataclass
-from datetime import datetime, timezone
-from pathlib import Path
-
-@dataclass(frozen=True)
-class Artifact:
-    name: str
-    relative_path: str
-    size_bytes: int
-    created_at: datetime
-
 
 @dataclass(frozen=True)
 class ArtifactEntry:
@@ -37,7 +26,11 @@ class ArtifactEntry:
             raise TypeError("size_bytes must be an integer")
         if self.size_bytes < 0:
             raise ValueError("size_bytes cannot be negative")
-        if not isinstance(self.sha256, str) or len(self.sha256) != 64:
+        if (
+            not isinstance(self.sha256, str)
+            or len(self.sha256) != 64
+            or not all(ch in "0123456789abcdefABCDEF" for ch in self.sha256)
+        ):
             raise ValueError("sha256 must be a 64-character hex digest")
         if not isinstance(self.artifact_type, str) or not self.artifact_type.strip():
             raise ValueError("artifact_type must be a non-empty string")
