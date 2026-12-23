@@ -461,8 +461,11 @@ correlation ID, metadata, and start timestamp.
 3.  The sample orchestrator sets `RUNNING` and `started_at` before
     registry lookup. A missing agent should ideally be blocked without
     pretending agent execution started.
-4.  A `finalize()` exception can mask the original execution exception
-    unless explicitly preserved/aggregated.
+4.  Resolved: a `finalize()` exception no longer masks the original
+    failure. `BaseAgent.run()` keeps the original exception or
+    FAILED/BLOCKED result and attaches the cleanup error, so the
+    execution record's `error` shows both. If only cleanup fails, the
+    cleanup exception is still raised.
 5.  Broad `except Exception` should preserve structured error categories
     and must not hide programming errors.
 6.  Calculate the actual test count from pytest collection; do not

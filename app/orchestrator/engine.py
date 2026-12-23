@@ -18,6 +18,12 @@ from app.workflow.state_machine import WorkflowStateMachine
 from app.workspaces.base import WorkspaceManager
 
 
+def _describe_error(exc: Exception) -> str:
+    """Return the message plus attached notes, such as cleanup failures."""
+    parts = [str(exc), *getattr(exc, "__notes__", ())]
+    return "\n".join(part for part in parts if part)
+
+
 class Orchestrator:
 
     def __init__(
@@ -110,22 +116,22 @@ class Orchestrator:
             AgentValidationError,
         ) as exc:
 
-            record.error = str(exc)
+            record.error = _describe_error(exc)
             record.error_type = type(exc).__name__
 
             transition(
                 TaskStatus.BLOCKED,
-                str(exc),
+                record.error,
             )
 
         except Exception as exc:
 
-            record.error = str(exc)
+            record.error = _describe_error(exc)
             record.error_type = type(exc).__name__
 
             transition(
                 TaskStatus.FAILED,
-                str(exc),
+                record.error,
             )
 
         finally:
