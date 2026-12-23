@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 from uuid import uuid4
+from pathlib import Path
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
@@ -14,6 +15,15 @@ class TaskStatus(str, Enum):
     NO_OP = "NO_OP"
     BLOCKED = "BLOCKED"
     FAILED = "FAILED"
+
+@dataclass
+class AgentContext:
+    task_id: str
+    execution_id: str = field(default_factory=lambda: str(uuid4()))
+    correlation_id: str = field(default_factory=lambda: str(uuid4()))
+    metadata: dict[str, Any] = field(default_factory=dict)
+    started_at: datetime = field(default_factory=utc_now)
+    workspace_path: Path | None = None
 
 @dataclass
 class TaskRequest:
@@ -59,6 +69,7 @@ class AgentContext:
     correlation_id: str = field(default_factory=lambda: str(uuid4()))
     metadata: dict[str, Any] = field(default_factory=dict)
     started_at: datetime = field(default_factory=utc_now)
+    workspace_path: str | None = None
 
 @dataclass
 class AgentResult:
@@ -109,6 +120,8 @@ class ExecutionRecord:
     error: str | None = None
     error_type: str | None = None
     state_history: list[dict] = field(default_factory=list)
+    workspace_path: str | None = None
+    artifacts: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def duration_seconds(self) -> float | None:

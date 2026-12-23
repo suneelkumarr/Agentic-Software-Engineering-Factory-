@@ -4,6 +4,7 @@ from app.agents.errors import (
     AgentValidationError,
 )
 from app.agents.registry import AgentRegistry
+from app.artifacts.manifest import ArtifactManifest
 from app.repositories.base import ExecutionRepository
 from app.repositories.in_memory import InMemoryExecutionRepository
 from app.schemas.task import (
@@ -14,6 +15,8 @@ from app.schemas.task import (
     utc_now,
 )
 from app.workflow.state_machine import WorkflowStateMachine
+from app.workspaces.base import WorkspaceManager
+
 
 class Orchestrator:
 
@@ -21,11 +24,13 @@ class Orchestrator:
         self,
         registry: AgentRegistry,
         repository: ExecutionRepository | None = None,
+        workspace_manager: WorkspaceManager | None = None,
     ):
         self.registry = registry
         self.repository = (
             repository or InMemoryExecutionRepository()
         )
+        self.workspace_manager = workspace_manager
 
     def execute(self, task: TaskRequest) -> ExecutionRecord:
 
@@ -68,6 +73,13 @@ class Orchestrator:
         try:
             agent = self.registry.get(task.agent_name)
 
+            if self.workspace_manager is not None:
+                workspace = self.workspace_manager.create_workspace(
+                    context.execution_id
+                )
+                context.workspace_path = str(workspace)
+                record.workspace_path = str(workspace)
+
             transition(
                 TaskStatus.RUNNING,
                 "Agent resolved; execution started",
@@ -77,6 +89,15 @@ class Orchestrator:
 
             record.output = result.output
             record.error = result.error
+
+            if context.workspace_path is not None:
+                manifest = ArtifactManifest.collect_from_workspace(
+                    execution_id=context.execution_id,
+                    workspace_path=context.workspace_path,
+                )
+                record.artifacts = [
+                    entry.to_dict() for entry in manifest.artifacts
+                ]
 
             transition(
                 result.status,
