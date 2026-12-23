@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from app.queue.errors import (
@@ -99,3 +101,68 @@ def test_rejected_task_remains_duplicate_protected():
 
     with pytest.raises(DuplicateTaskError):
         queue.enqueue(task)
+
+
+def test_task_attempt_tracking_and_max_attempts_dead_letter():
+
+    queue = InMemoryTaskQueue(max_attempts=3)
+    task = make_task("task-retry")
+
+    queue.enqueue(task)
+    assert queue.get_attempts(task.task_id) == 0
+
+    # Attempt 1 -> reject requeues
+    queue.dequeue()
+    assert queue.get_attempts(task.task_id) == 1
+    queue.reject(task.task_id)
+    assert queue.size() == 1
+
+    # Attempt 2 -> reject requeues
+    queue.dequeue()
+    assert queue.get_attempts(task.task_id) == 2
+    queue.reject(task.task_id)
+    assert queue.size() == 1
+
+    # Attempt 3 -> reject hits max_attempts and moves to DLQ
+    queue.dequeue()
+    assert queue.get_attempts(task.task_id) == 3
+    queue.reject(task.task_id)
+
+    assert queue.size() == 0
+    assert queue.in_flight_count == 0
+    assert queue.get_attempts(task.task_id) == 0
+    assert queue.dead_letter_queue.size() == 1
+
+    dlq_entry = queue.dead_letter_queue.get(task.task_id)
+    assert dlq_entry is not None
+    assert dlq_entry.attempts == 3
+
+
+def test_visibility_timeout_recovers_in_flight_task():
+
+    current_time = datetime(2026, 12, 23, 12, 0, 0, tzinfo=timezone.utc)
+    queue = InMemoryTaskQueue(
+        max_attempts=3,
+        visibility_timeout_seconds=10.0,
+        clock=lambda: current_time,
+    )
+    task = make_task("task-timeout")
+    queue.enqueue(task)
+
+    # Worker 1 dequeues and crashes before ack/reject.
+    dequeued = queue.dequeue()
+    assert dequeued.task_id == task.task_id
+    assert queue.in_flight_count == 1
+    assert queue.size() == 0
+
+    # Before timeout: nothing recovered.
+    current_time += timedelta(seconds=5)
+    assert queue.recover_timed_out() == []
+    assert queue.in_flight_count == 1
+
+    # After timeout: dequeue() automatically recovers and re-leases the task.
+    current_time += timedelta(seconds=6)
+    re_leased = queue.dequeue()
+    assert re_leased.task_id == task.task_id
+    assert queue.get_attempts(task.task_id) == 2
+    assert queue.in_flight_count == 1
