@@ -63,12 +63,14 @@ class DeadLetterQueue:
             return list(self._entries.values())
 
     def requeue(self, task_id: str) -> TaskRequest:
+        """Remove a task and return it, ready to enqueue with fresh retries."""
         with self._lock:
             entry = self._entries.pop(task_id, None)
         if entry is None:
             raise TaskNotFoundError(
                 f"Task not found in dead-letter queue: {task_id}"
             )
+        entry.task.attempt = 0
         return entry.task
 
     def remove(self, task_id: str) -> None:

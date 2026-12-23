@@ -1,4 +1,5 @@
 from app.agents.errors import (
+    AgentExecutionError,
     AgentNotFoundError,
     AgentUnavailableError,
     AgentValidationError,
@@ -89,6 +90,12 @@ class Orchestrator:
 
             record.output = result.output
             record.error = result.error
+            record.error_type = result.error_type
+            if (
+                result.status == TaskStatus.FAILED
+                and record.error_type is None
+            ):
+                record.error_type = AgentExecutionError.__name__
 
             if context.workspace_path is not None:
                 manifest = ArtifactManifest.collect_from_workspace(

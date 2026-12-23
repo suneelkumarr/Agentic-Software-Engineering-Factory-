@@ -13,7 +13,20 @@ class TaskQueue(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def acknowledge(self, task_id: str) -> None:
+    def acknowledge(self, task_id: str, attempt: int | None = None) -> None:
+        """Complete an in-flight task.
+
+        Pass the attempt number received from dequeue() to fail with
+        TaskNotFoundError if the task has since been redelivered.
+        """
+        raise NotImplementedError
+
+    @abstractmethod
+    def extend_lease(self, task_id: str, attempt: int | None = None) -> None:
+        """Restart the visibility timeout of an in-flight task.
+
+        Raises TaskNotFoundError if the lease is no longer held.
+        """
         raise NotImplementedError
 
     @abstractmethod

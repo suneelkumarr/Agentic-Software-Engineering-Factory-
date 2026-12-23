@@ -67,6 +67,8 @@ class AgentResult:
     status: TaskStatus
     output: dict[str, Any] = field(default_factory=dict)
     error: str | None = None
+    # Classifies a failure for the retry policy, e.g. "TimeoutError".
+    error_type: str | None = None
 
     def __post_init__(self):
         if not isinstance(self.status, TaskStatus):
@@ -95,6 +97,10 @@ class AgentResult:
             if self.error is not None:
                 raise ValueError(
                     "Successful results cannot contain an error"
+                )
+            if self.error_type is not None:
+                raise ValueError(
+                    "Successful results cannot contain an error_type"
                 )
 
 @dataclass
