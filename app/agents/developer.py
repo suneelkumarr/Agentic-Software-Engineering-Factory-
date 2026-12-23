@@ -124,7 +124,7 @@ class DeveloperAgent(BaseAgent):
                 # Raised rather than returned, so that the worker retries it.
                 raise AgentExecutionError(str(exc)) from exc
             except ModelError as exc:
-                return AgentResult(TaskStatus.FAILED, output, str(exc))
+                return self._failed(str(exc), type(exc).__name__, output)
 
             output["model"] = response.model
             for name, count in response.usage.items():
@@ -159,11 +159,21 @@ class DeveloperAgent(BaseAgent):
                 ),
             ]
 
-        return AgentResult(
-            TaskStatus.FAILED,
-            output,
+        return self._failed(
             f"No verified code after {self._max_attempts} attempts. {problem}",
+            "VerificationFailedError",
+            output,
         )
+
+    @staticmethod
+    def _failed(
+        reason: str,
+        error_type: str,
+        output: dict[str, Any],
+    ) -> AgentResult:
+        # The retry policy does not know these types, so it does not pay for
+        # another full round of model calls.
+        return AgentResult(TaskStatus.FAILED, output, reason, error_type)
 
     @staticmethod
     def _blocked(

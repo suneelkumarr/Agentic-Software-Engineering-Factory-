@@ -189,7 +189,11 @@ def test_unusable_answer_is_asked_again(tmp_path):
     "error, status, error_type",
     [
         (ModelConfigurationError("bad key"), TaskStatus.BLOCKED, None),
-        (ModelRefusedError("declined"), TaskStatus.FAILED, None),
+        (
+            ModelRefusedError("declined"),
+            TaskStatus.FAILED,
+            "ModelRefusedError",
+        ),
         (
             ModelUnavailableError("overloaded"),
             TaskStatus.FAILED,
@@ -206,9 +210,18 @@ def test_model_errors_map_to_statuses(tmp_path, error, status, error_type):
     assert len(model.requests) == 1
 
 
-def test_worker_retries_when_the_model_is_unavailable(tmp_path):
+@pytest.mark.parametrize(
+    "replies, retries",
+    [
+        ([ModelUnavailableError("busy")], 1),
+        ([ModelRefusedError("declined")], 0),
+        (["not json"] * 3, 0),
+    ],
+    ids=["unavailable", "refused", "attempts exhausted"],
+)
+def test_worker_retries_only_temporary_failures(tmp_path, replies, retries):
     registry = AgentRegistry()
-    registry.register(DeveloperAgent(FakeModel([ModelUnavailableError("busy")])))
+    registry.register(DeveloperAgent(FakeModel(replies)))
     queue = InMemoryTaskQueue()
     worker = Worker(
         "worker-001",
@@ -220,7 +233,8 @@ def test_worker_retries_when_the_model_is_unavailable(tmp_path):
     queue.enqueue(TaskRequest("Write an add function", "developer"))
 
     assert worker.process_one().status == TaskStatus.FAILED
-    assert worker.retry_scheduler.pending_count() == 1
+    assert worker.retry_scheduler.pending_count() == retries
+    assert worker.dead_letter_queue.size() == 1 - retries
 
 
 def test_blocked_without_a_model(tmp_path):
