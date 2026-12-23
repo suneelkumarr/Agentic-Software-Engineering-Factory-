@@ -7,11 +7,12 @@ from app.orchestrator.engine import Orchestrator
 from app.queue.in_memory import InMemoryTaskQueue
 from app.schemas.task import TaskRequest, TaskStatus
 from app.workers.worker import Worker
+from tests.support import CompletingAgent
 
 def create_worker():
 
     registry = AgentRegistry()
-    registry.register(DeveloperAgent())
+    registry.register(CompletingAgent())
 
     orchestrator = Orchestrator(registry)
     queue = InMemoryTaskQueue()

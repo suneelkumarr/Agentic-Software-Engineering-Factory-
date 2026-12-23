@@ -1,18 +1,64 @@
+from pathlib import Path
+from typing import Any
+
 from app.agents.base import BaseAgent
+from app.agents.code_proposal import (
+    CODE_PROPOSAL_SCHEMA,
+    CodeProposal,
+    InvalidProposalError,
+)
+from app.agents.errors import AgentExecutionError
+from app.models.base import LanguageModel, ModelMessage, ModelRequest
+from app.models.errors import (
+    ModelConfigurationError,
+    ModelError,
+    ModelOutputError,
+    ModelUnavailableError,
+)
 from app.schemas.task import (
     AgentContext,
     AgentResult,
     TaskRequest,
     TaskStatus,
 )
+from app.verification.pytest_runner import PytestRunner, TestReport
+from app.workspaces.local import LocalWorkspaceManager
+
+SYSTEM_PROMPT = """\
+You are the developer agent of a software engineering platform. Implement the \
+user's task in Python and write pytest tests that check the behavior it asks for.
+
+Your files are written to an empty workspace and the tests are run there. The \
+task succeeds only if they pass, so the tests must exercise the real \
+implementation, including its error cases.
+
+- Return the complete set of files every time, also when you fix a problem. \
+Files you leave out are removed.
+- Paths are relative to the workspace root, which is on the import path.
+- Name test files test_*.py. Do not write a conftest.py.
+- Use only the standard library and pytest. Nothing else is installed.
+- Tests must not need the network, credentials or user input.
+"""
+
 
 class DeveloperAgent(BaseAgent):
+    """Writes code with a language model and proves it by running its tests.
 
-    def __init__(self):
+    The model proposes files, which are written to the execution's workspace
+    and tested. Failures go back to the model for a bounded number of attempts.
+    DONE always means that the generated tests ran and passed.
+    """
+
+    def __init__(
+        self,
+        model: LanguageModel | None = None,
+        test_runner: PytestRunner | None = None,
+        max_attempts: int = 3,
+    ):
         super().__init__(
             name="developer",
             description="Handles software development tasks",
-            version="1.0.0",
+            version="2.0.0",
             capabilities=(
                 "python_development",
                 "api_development",
@@ -24,6 +70,12 @@ class DeveloperAgent(BaseAgent):
                 "development",
             ),
         )
+        if max_attempts < 1:
+            raise ValueError("max_attempts must be at least 1")
+
+        self._model = model
+        self._test_runner = test_runner or PytestRunner()
+        self._max_attempts = max_attempts
 
     def execute(
         self,
@@ -31,20 +83,105 @@ class DeveloperAgent(BaseAgent):
         context: AgentContext,
     ) -> AgentResult:
 
+        if self._model is None:
+            return self._blocked(
+                "No model is configured for the developer agent; "
+                "set MODEL_PROVIDER"
+            )
+        if context.workspace_path is None:
+            return self._blocked("The developer agent needs a workspace")
+
+        workspace = Path(context.workspace_path)
+        messages = [ModelMessage("user", task.description)]
+        written: dict[str, str] = {}
+        report: TestReport | None = None
+        problem = ""
+        output: dict[str, Any] = {
+            "agent": self.name,
+            "version": self.manifest.version,
+            "task_id": context.task_id,
+            "execution_id": context.execution_id,
+            "usage": {},
+        }
+
+        for attempt in range(1, self._max_attempts + 1):
+            output["attempts"] = attempt
+            try:
+                response = self._model.generate(
+                    ModelRequest(
+                        system=SYSTEM_PROMPT,
+                        messages=tuple(messages),
+                        response_schema=CODE_PROPOSAL_SCHEMA,
+                    )
+                )
+            except ModelOutputError as exc:
+                # There is no usable answer to comment on, so ask again.
+                problem = str(exc)
+                continue
+            except ModelConfigurationError as exc:
+                return self._blocked(str(exc), output)
+            except ModelUnavailableError as exc:
+                # Raised rather than returned, so that the worker retries it.
+                raise AgentExecutionError(str(exc)) from exc
+            except ModelError as exc:
+                return AgentResult(TaskStatus.FAILED, output, str(exc))
+
+            output["model"] = response.model
+            for name, count in response.usage.items():
+                output["usage"][name] = output["usage"].get(name, 0) + count
+
+            try:
+                proposal = CodeProposal.parse(response.text)
+            except InvalidProposalError as exc:
+                problem = f"The response was rejected. {exc}"
+            else:
+                self._write_files(workspace, proposal.files, written)
+                written = proposal.files
+                report = self._test_runner.run(workspace, proposal.test_paths)
+                output.update(
+                    summary=proposal.summary,
+                    files=sorted(proposal.files),
+                    tests=report.to_dict(),
+                )
+                if report.success:
+                    return AgentResult(TaskStatus.DONE, output)
+                problem = (
+                    "The tests did not pass "
+                    f"({report.passed} passed, {report.failed} failed, "
+                    f"{report.skipped} skipped).\n{report.output}"
+                )
+
+            messages += [
+                ModelMessage("assistant", response.text or "(empty response)"),
+                ModelMessage(
+                    "user",
+                    f"{problem}\n\nFix this and return the complete set of files.",
+                ),
+            ]
+
         return AgentResult(
-            status=TaskStatus.DONE,
-            output={
-                "agent": self.name,
-                "version": self.manifest.version,
-                "capabilities": list(
-                    self.manifest.capabilities
-                ),
-                "task_id": context.task_id,
-                "execution_id": context.execution_id,
-                "task_description": task.description,
-                "message": (
-                    "Task processed by placeholder Developer Agent. "
-                    "Real code generation is not integrated yet."
-                ),
-            },
+            TaskStatus.FAILED,
+            output,
+            f"No verified code after {self._max_attempts} attempts. {problem}",
         )
+
+    @staticmethod
+    def _blocked(
+        reason: str,
+        output: dict[str, Any] | None = None,
+    ) -> AgentResult:
+        return AgentResult(TaskStatus.BLOCKED, output or {}, reason)
+
+    @staticmethod
+    def _write_files(
+        workspace: Path,
+        files: dict[str, str],
+        previous: dict[str, str],
+    ) -> None:
+        # The manager's write_file refuses paths and symlinks that leave the
+        # workspace, whatever the proposal or an earlier test run did.
+        manager = LocalWorkspaceManager(workspace.parent)
+        for path in previous.keys() - files.keys():
+            manager.resolve_path(workspace.name, path).unlink(missing_ok=True)
+        for path, content in files.items():
+            manager.write_file(workspace.name, path, content)

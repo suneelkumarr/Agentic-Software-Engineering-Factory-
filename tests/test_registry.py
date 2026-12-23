@@ -99,7 +99,7 @@ def test_registry_lists_agent_metadata():
 
     assert len(agents) == 1
     assert agents[0]["name"] == "developer"
-    assert agents[0]["version"] == "1.0.0"
+    assert agents[0]["version"] == "2.0.0"
     assert "python_development" in agents[0]["capabilities"]
 
 def test_registry_rejects_invalid_agent():
