@@ -4,6 +4,9 @@ class AgentError(Exception):
 class AgentNotFoundError(AgentError):
     """Requested agent is not registered."""
 
+class AgentUnavailableError(AgentError):
+    """Agent is registered but currently disabled."""
+
 class AgentValidationError(AgentError):
     """Agent rejected the task during validation."""
 

@@ -18,6 +18,11 @@ def main():
 
     orchestrator = create_application()
 
+    print("\nRegistered Agents")
+
+    for agent in orchestrator.registry.list_agents():
+        print(agent)
+
     task = TaskRequest(
         description="Create a refund REST API with unit tests",
         agent_name="developer",

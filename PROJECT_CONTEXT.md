@@ -1,0 +1,711 @@
+# Agentic Software Engineering Factory
+
+## Master Project Context & Living Specification
+
+**Repository:**
+https://github.com/suneelkumarr/Agentic-Software-Engineering-Factory-\
+**Default branch:** `main`\
+**Implementation language:** Python\
+**Purpose:** Preserve the decisions, architecture, constraints,
+implementation history, open questions, and next steps so future
+sessions can continue without losing project context.
+
+> This is a living document. Update it whenever a meaningful decision or
+> implementation status changes.
+
+------------------------------------------------------------------------
+
+# 1. Executive summary
+
+The Agentic Software Engineering Factory is intended to become a
+modular, extensible, enterprise-oriented platform that coordinates
+specialist AI agents to perform software engineering work: requirements
+analysis, planning, architecture, implementation, testing, review,
+security analysis, debugging, documentation, and eventually delivery
+workflows.
+
+The user-confirmed architecture direction is a **Hybrid Agentic
+Platform**:
+
+-   Deterministic orchestration controls workflow, state transitions,
+    policy, permissions, budgets, retries, and approvals.
+-   Specialist agents perform bounded autonomous reasoning and
+    execution.
+-   Policy, evaluation, verification, and human approval mechanisms
+    control risk.
+-   New agents, tools, MCP integrations, models, and technologies should
+    be addable without rewriting the core.
+
+The long-term goal is both: 1. A production-grade enterprise platform.
+2. A platform that can continuously adopt useful AI innovations.
+
+The system must not become a collection of hard-coded agent calls. It
+should evolve toward registry-driven components, stable contracts,
+explicit execution state, secure tool access, and observable outcomes.
+
+# 2. Confirmed decisions
+
+  ------------------------------------------------------------------------------------------
+  Area                                Confirmed decision
+  ----------------------------------- ------------------------------------------------------
+  Project                             Agentic Software Engineering Factory
+
+  Architecture                        Hybrid Agentic Platform
+
+  Orchestration                       Deterministic orchestration controls process
+
+  Agents                              Specialist agents perform bounded autonomous reasoning
+
+  Risk                                Policy, evaluation, verification, and approvals
+                                      control risk
+
+  Long-term goal                      Enterprise production platform plus continuous AI
+                                      innovation
+
+  Extensibility                       Add agents, tools, MCP integrations, models, and
+                                      technologies without core rewrite
+
+  Initial language                    Python
+
+  Repository                          `suneelkumarr/Agentic-Software-Engineering-Factory-`
+
+  Collaboration                       Build together through code, tests, reviews,
+                                      explanations, and GitHub commits
+
+  Change strategy                     Inspect and improve incrementally; avoid unnecessary
+                                      rewrites
+  ------------------------------------------------------------------------------------------
+
+## 2.1 Proposed, not yet locked technology choices
+
+The following have been discussed as candidates, not confirmed final
+choices:
+
+-   FastAPI for an API layer.
+-   LangGraph or a custom workflow engine.
+-   PostgreSQL for authoritative persistent state.
+-   Redis for queues/coordination.
+-   Docker and Git worktrees for execution isolation.
+-   OpenTelemetry for observability.
+-   Claude and OpenAI/Codex as model/coding-agent integrations.
+
+Do not describe these as implemented or final selections unless the user
+later confirms them.
+
+# 3. Vision and scope
+
+## 3.1 Example target task
+
+"Implement a refund API endpoint with request validation, database
+integration, unit tests, integration tests, documentation, and code
+review."
+
+The future platform should: 1. Understand and classify the task. 2.
+Identify missing requirements and ask for clarification. 3. Plan work
+and define acceptance criteria. 4. Select specialist agents. 5. Give
+agents only required context and permissions. 6. Execute in controlled
+workspaces. 7. Run tests and quality checks. 8. Review implementation
+and security risks. 9. Request approval for high-impact actions. 10.
+Produce evidence-backed results and an auditable execution history.
+
+## 3.2 Initial non-goals
+
+The initial foundation does not need unrestricted autonomous deployment,
+unrestricted shell/network/repository access, unbounded recursive
+delegation, automatic risky merges, mandatory dependence on one LLM
+provider, or a claim of real code generation when only a placeholder
+agent ran.
+
+# 4. Core engineering principles
+
+1.  **Deterministic control plane, bounded autonomous agents.** The
+    orchestrator owns workflow progression; agents own bounded reasoning
+    and execution.
+2.  **Contract-first design.** Components communicate through explicit,
+    versionable contracts.
+3.  **Registry-driven extensibility.** Avoid hard-coded agent-name
+    branches in the orchestrator.
+4.  **Least privilege.** Agents receive only the tools, files,
+    credentials, and permissions needed.
+5.  **Evidence-based completion.** An agent saying "done" is not proof.
+    Required tests, reviews, and acceptance criteria must be checked.
+6.  **Explicit failure semantics.** Distinguish missing capabilities,
+    invalid input, policy blocks, timeouts, execution failures,
+    verification failures, and no-op outcomes.
+7.  **Observability by design.** Use stable identifiers and structured
+    events.
+8.  **Provider/framework neutrality.** Keep business contracts
+    independent from a particular model provider or agent framework.
+9.  **Human control for high-impact actions.** Protected-branch merges,
+    deployments, production data changes, permission changes, and
+    expensive actions need policy and possibly human approval.
+10. **Incremental evolution.** Small, tested changes; preserve working
+    code unless there is a reason to replace it.
+
+# 5. Target architecture
+
+The target architecture has five conceptual layers. Exact technology
+choices remain open.
+
+## 5.1 Interfaces and triggers
+
+Potential entry points: CLI, Web UI, IDE, REST API, GitHub events/PRs,
+schedules, and external system events. They submit normalized task
+requests to the control plane and should not implement separate
+orchestration logic.
+
+## 5.2 Control plane
+
+Expected components: - Task intake and validation. - Task
+classification. - Workflow orchestrator. - Agent registry. -
+Workflow/state manager. - Scheduler/run coordinator. - Policy and
+approval engine. - Budget and concurrency manager. - Retry, timeout, and
+cancellation policy. - Audit event recording.
+
+The control plane should remain deterministic wherever possible.
+
+## 5.3 Execution plane
+
+Potential specialist agents: - Planner. - Requirements Analyst. -
+Architect. - Developer. - Tester. - Code Reviewer. - Security
+Reviewer. - Debugging. - Performance. - DevOps. - Documentation.
+
+These are target roles; they are not all implemented.
+
+## 5.4 Shared intelligence and integration
+
+Planned shared services: - Model Gateway. - MCP Gateway. - Skills and
+Rules catalog. - Hooks/lifecycle events. - Memory service. -
+Knowledge/RAG. - Evaluation engine. - Prompt and artifact versioning. -
+Tool catalog and permission policy.
+
+These should be reusable services, not duplicated inside each agent.
+
+## 5.5 Platform foundation
+
+Production-oriented capabilities: - Isolated workspaces. - Git worktrees
+or equivalent. - Secret management. - Artifact storage. - Persistent
+database. - Queue/coordination. - Structured logs, metrics, traces. -
+Audit trail. - CI/CD. - Configuration, feature flags, backup, retention,
+recovery.
+
+**Architecture north star:** The orchestrator controls the process;
+agents perform bounded reasoning; policy and evaluation control risk.
+
+# 6. Agent model and contracts
+
+Each agent should have: - Stable name/identifier and version. - Clear
+responsibility and scope. - Declared input/output contract. - Declared
+capabilities and tool permissions. - Timeout/resource limits. -
+Lifecycle hooks. - Structured result and error semantics.
+
+## 6.1 Standard lifecycle
+
+Initial intended lifecycle:
+
+`initialize → validate → execute → finalize`
+
+Future extensions may include `before_execute`, `after_execute`,
+`on_failure`, `on_cancel`, and `health_check`.
+
+Cleanup must be attempted after execution. A cleanup failure must not
+silently erase the original execution failure; error
+preservation/aggregation needs explicit design.
+
+## 6.2 Initial task states
+
+-   `PENDING`: accepted but not started.
+-   `RUNNING`: execution in progress.
+-   `DONE`: work completed and required verification passed.
+-   `NO_OP`: no change was required; intentional outcome.
+-   `BLOCKED`: cannot proceed due to missing prerequisite, capability,
+    approval, or policy.
+-   `FAILED`: unexpected execution or system failure.
+
+A missing agent may be `BLOCKED`; an internal `KeyError` thrown by an
+agent is an execution failure and must be `FAILED`.
+
+`PENDING` and `RUNNING` are lifecycle states, not terminal agent result
+states. A final `AgentResult` should use a terminal status. A
+failed/blocked result should include a meaningful error.
+
+## 6.3 Execution context
+
+Every run should have: - `task_id` - `execution_id` - `correlation_id`
+
+Potential future context fields: project/repository identity, actor
+identity, permission scope, deadline, budget, cancellation token, trace
+context, approved tool list, memory references.
+
+Never put secrets directly into context or logs.
+
+# 7. Orchestration and workflow
+
+The orchestrator should: 1. Receive a validated task. 2. Create an
+execution record. 3. Resolve an agent through the registry. 4. Apply
+policy and permission checks. 5. Build scoped execution context. 6. Run
+the agent lifecycle. 7. Capture structured results. 8. Map errors to
+correct statuses. 9. Record timestamps and events. 10. Return an
+execution record.
+
+The orchestrator must not contain specialist domain logic.
+
+A richer future workflow was discussed:
+
+`RECEIVED → ANALYZING → DESIGNING → DESIGN_REVIEW → PLANNING → IMPLEMENTING → SIMPLIFYING → VERIFYING → REVIEWING → RISK_CHECK → AWAITING_APPROVAL → PR_READY → COMPLETED`
+
+Failure, cancellation, and blocked branches must be explicit. This
+workflow is proposed and is not in the Day 1 code.
+
+Agent handoffs should use explicit, versioned artifacts, not hidden
+conversational state. Examples: requirements artifact, architecture
+decision, task breakdown, code diff, test evidence, review findings,
+security findings.
+
+Retries must be bounded and policy-controlled. Before retrying an
+uncertain write, inspect current state. Use idempotency keys for
+repeatable external operations; do not blindly retry operations that may
+already have succeeded.
+
+# 8. Model Gateway
+
+Planned, not implemented in the Day 1 repository. Responsibilities may
+include provider-neutral invocation, capability discovery, routing,
+context-window management, token/cost tracking, timeouts, rate limits,
+structured output validation, provider adapters, fallback policy, and
+model/version observability.
+
+Model changes should be evaluated before rollout and support controlled
+rollout/rollback. Claude and OpenAI/Codex were discussed; no exclusive
+provider choice is locked.
+
+# 9. MCP Gateway and tools
+
+MCP is part of the intended integration direction. The user's wider
+ecosystem context indicates MCP is already working, but the Day 1
+Factory repository does not contain an MCP implementation.
+
+The Factory's MCP integration should centralize server/tool discovery,
+expose tools through controlled adapters, enforce per-agent allowlists,
+validate arguments/results, apply timeouts/resource limits, audit calls,
+protect credentials, and require approval for sensitive operations.
+
+Do not allow every agent to create unrestricted MCP connections. Treat
+external tool output as untrusted data.
+
+# 10. Skills, Rules, Hooks, Memory
+
+These are separate concepts:
+
+-   **Skills:** reusable capability packages describing how to perform a
+    task, with instructions/resources and sometimes executable helpers.
+-   **Rules:** constraints and conventions for behavior, coding,
+    security, architecture, and project requirements.
+-   **Hooks:** lifecycle-triggered actions/checks at defined execution
+    points.
+-   **Memory:** retained context with explicit scope and access
+    controls.
+
+Potential memory scopes: 1. Run/session memory. 2. Project memory. 3.
+Organizational memory.
+
+Memory must respect permissions, provenance, and freshness. It is not
+unquestionable truth.
+
+# 11. Security and governance
+
+Security is foundational: - Least privilege. - Tool allowlists. - Scoped
+repository/workspace access. - Secret isolation. - No secrets in
+prompts/logs/artifacts unless protected. - Prompt-injection-aware
+treatment of untrusted content. - Approval gates for high-impact
+actions. - Audit records for sensitive actions. - Resource budgets and
+execution limits. - Sandboxed execution where appropriate. - Separate
+planning permission from execution permission.
+
+Potential high-risk actions: production deployment, protected-branch
+merge, destructive database operations, permission/secret changes,
+external publishing/communication, unbounded or expensive execution.
+
+# 12. Evaluation and quality gates
+
+Evaluate behavior, not merely whether a model returned text.
+
+Potential metrics: - Task success and acceptance-criteria pass rates. -
+Test pass rate. - Defect escape rate. - Review/security findings. -
+Unsupported-claim/hallucination rate. - Tool-call correctness. - Latency
+and cost. - Retry frequency. - Human intervention rate. -
+Reproducibility.
+
+Use representative datasets including edge cases, failures, and
+adversarial inputs. Do not claim impact without measured evidence.
+
+# 13. Observability and audit
+
+Planned telemetry: - Structured logs, metrics, distributed traces. -
+Execution timeline and agent lifecycle events. - Tool invocation
+records. - Model usage/cost. - Retry/timeout events. - Approval
+decisions. - Artifact references and failure classification.
+
+Use task, execution, and correlation IDs. OpenTelemetry was discussed as
+a candidate, not selected or implemented.
+
+# 14. Current repository and Day 1 implementation
+
+Repository:
+`https://github.com/suneelkumarr/Agentic-Software-Engineering-Factory-`\
+Default branch: `main`.
+
+The repository was initially observed as empty. The user later pushed
+Day 1 files, and the repository contents were successfully retrieved.
+
+Inspected structure:
+
+``` text
+app/
+├── __init__.py
+├── main.py
+├── core/
+│   ├── __init__.py
+│   └── config.py
+├── agents/
+│   ├── __init__.py
+│   ├── base.py
+│   ├── developer.py
+│   └── registry.py
+├── orchestrator/
+│   ├── __init__.py
+│   └── engine.py
+└── schemas/
+    ├── __init__.py
+    └── task.py
+
+tests/
+├── __init__.py
+├── test_agents.py
+└── test_orchestrator.py
+
+.env.example
+.gitignore
+README.md
+requirements.txt
+```
+
+## 14.1 Day 1 components
+
+  Component           Inspected behavior
+  ------------------- ----------------------------------------------------
+  `BaseAgent`         Abstract base with `execute()` contract
+  `DeveloperAgent`    Deterministic placeholder
+  `AgentRegistry`     Register/discover agents by name
+  `TaskRequest`       Description, agent name, metadata, task ID
+  `AgentResult`       Status, output, optional error
+  `ExecutionRecord`   Task identity, status, timestamps, output/error
+  `Orchestrator`      Resolve agent, execute, capture result/errors
+  `main.py`           Creates registry/orchestrator and runs sample task
+  Tests               Seven test functions present in inspected files
+
+**Important:** DeveloperAgent does not generate code with an LLM. It
+returns a deterministic placeholder response saying the task was
+received/processed and that real code generation is planned later. Day 1
+proves orchestration plumbing, not autonomous software development.
+
+**Test status:** Test files were inspected, but tests were not
+independently executed in the GitHub review. The user reported
+completing Day 1 and pushing code. Treat passing tests as user-reported
+until a CI run or local output confirms them.
+
+## 14.2 Day 1 known gaps
+
+1.  Orchestrator catches `KeyError` broadly; an internal agent
+    `KeyError` could be misclassified as a missing-agent block.
+2.  Agent output is not validated.
+3.  No standard lifecycle beyond `execute()`.
+4.  No execution context with execution/correlation IDs.
+5.  No persistent execution history.
+6.  No retries, timeout, cancellation, or concurrency control.
+7.  No API/UI.
+8.  No real LLM integration.
+9.  No MCP Gateway in this repository.
+10. No policy/approval engine.
+11. No evaluation framework.
+12. No CI workflow in the inspected Day 1 files.
+
+These are known gaps, not reasons to discard the foundation.
+
+# 15. Day 2 plan and proposed changes
+
+Day 2 was introduced as **Agent Contract & Lifecycle Engineering**. Code
+was shared in the conversation, but the user has not confirmed that Day
+2 code was implemented or pushed. Therefore, this section describes the
+target, not completed repository state.
+
+Planned work: - Typed agent exceptions. - `AgentContext`. - Lifecycle:
+initialize → validate → execute → finalize. - Task input validation. -
+Agent result validation. - Correct orchestrator error classification. -
+Execution/correlation identifiers. - More unit and edge-case tests. -
+GitHub Actions CI for Python 3.11 and 3.12.
+
+Proposed exception classes in `app/agents/errors.py`: - `AgentError` -
+`AgentNotFoundError` - `AgentValidationError` - `AgentExecutionError` -
+`InvalidAgentResultError`
+
+Proposed `AgentContext` initially includes task ID, execution ID,
+correlation ID, metadata, and start timestamp.
+
+## 15.1 Day 2 code caveats to resolve
+
+1.  Ensure `AgentValidationError` is imported and used consistently in
+    `base.py`.
+2.  `AgentExecutionError` was defined but not consistently used in the
+    shared sample.
+3.  The sample orchestrator sets `RUNNING` and `started_at` before
+    registry lookup. A missing agent should ideally be blocked without
+    pretending agent execution started.
+4.  A `finalize()` exception can mask the original execution exception
+    unless explicitly preserved/aggregated.
+5.  Broad `except Exception` should preserve structured error categories
+    and must not hide programming errors.
+6.  Calculate the actual test count from pytest collection; do not
+    assume the count.
+7.  Verify GitHub Actions workflow versions and behavior.
+8.  Consider defensive copying/validation of mutable metadata at trust
+    boundaries.
+9.  Validate output/error types and status combinations.
+10. Define when agents raise `AgentExecutionError` versus when the
+    framework wraps unexpected exceptions, preserving the original
+    cause.
+
+# 16. Roadmap
+
+The roadmap is iterative; dates and durations are not locked.
+
+## Phase 1 --- Foundation and hardening
+
+-   Day 1: project skeleton, task contracts, registry, orchestrator,
+    placeholder agent, basic tests.
+-   Day 2: agent contract, lifecycle, context, typed errors, stronger
+    validation, CI.
+-   Day 3: registry metadata, capability discovery, registration
+    validation, versioning.
+-   Day 4: workflow state machine and explicit handoffs.
+-   Day 5: timeout, retry, idempotency, cancellation, recovery
+    semantics.
+-   Day 6: structured events and execution history.
+-   Day 7: review, docs, integration tests, architecture checkpoint.
+
+## Phase 2 --- Real agent execution
+
+-   Planner and task decomposition.
+-   Architect and design artifacts.
+-   Developer agent with real coding-tool integration.
+-   Tester and reviewer agents.
+-   Evidence-backed completion.
+-   Controlled workspace execution.
+
+## Phase 3 --- Shared intelligence and integrations
+
+-   Model Gateway.
+-   MCP Gateway.
+-   Skills/Rules catalog.
+-   Hooks.
+-   Memory.
+-   Knowledge/RAG.
+-   Tool policy and permissions.
+
+## Phase 4 --- Enterprise reliability and governance
+
+-   Persistent state.
+-   Queue/concurrency.
+-   Workspace isolation.
+-   Secrets management.
+-   Audit trail.
+-   Approval workflows.
+-   Budgets/quotas.
+-   Security hardening.
+
+## Phase 5 --- Evaluation and observability
+
+-   Evaluation datasets and regression runs.
+-   Agent/model comparison.
+-   Traces and metrics dashboards.
+-   Cost/latency tracking.
+-   Failure analysis.
+-   Controlled rollout and rollback.
+
+## Phase 6 --- Interfaces and adoption
+
+-   CLI, API, web dashboard, IDE integration, GitHub integration,
+    team/project management, documentation.
+
+Do not implement every phase at once. Each phase needs acceptance
+criteria and tests.
+
+# 17. Related use cases and project status
+
+The user's wider context indicates: - Agentic Software Engineering
+Factory --- reported as working by the user; this repository now
+contains the Day 1 foundation. - AI Knowledge Assistant --- reported as
+working by the user. - MCP --- reported as working in the wider
+ecosystem.
+
+Potential Factory extensions discussed: 1. AI Code Review and Security
+Assistant. 2. CI/CD Failure Diagnosis and Test Intelligence.
+
+These two extensions are proposals, not confirmed implemented products.
+
+# 18. Development and collaboration protocol
+
+The user wants to implement this project collaboratively with actual
+code, not just discuss theory.
+
+For every feature: 1. Explain the problem and why it matters. 2. Define
+acceptance criteria. 3. Inspect current repository files. 4. Propose a
+minimal design. 5. Implement in small, understandable steps. 6. Add unit
+tests. 7. Add integration tests where needed. 8. Run tests, or ask the
+user to run them if execution is unavailable. 9. Review edge cases and
+security implications. 10. Explain engineering decisions. 11. Provide a
+Git commit message. 12. Update this document when decisions/status
+change.
+
+Repository safety: - Never claim local files were changed unless a tool
+actually changed them. - Never claim tests passed unless actually run or
+user supplied output. - Inspect latest repository state before replacing
+files. - Do not overwrite user changes without understanding them. -
+Keep `.env`, keys, tokens, and credentials out of Git. - Use meaningful
+small commits. - Keep `main` stable; use feature branches as the project
+grows.
+
+Teaching style: For each major design choice explain the problem,
+rationale, alternatives/trade-offs, failure modes, security
+implications, tests, and how to explain it in an interview. Avoid
+dumping code without explaining component interactions.
+
+# 19. Definition of done
+
+A feature is complete only when: - Requirements and acceptance criteria
+are clear. - Code is implemented. - Contracts and errors are explicit. -
+Unit tests pass. - Relevant integration tests pass. - Failure paths are
+tested. - Security/permissions are considered. - Observability/audit
+requirements are considered. - Documentation is updated. - CI passes. -
+Changes are committed and pushed. - The user can explain the
+implementation.
+
+Milestone status vocabulary: - `PLANNED` - `IN_PROGRESS` -
+`IMPLEMENTED` - `TESTED` - `MERGED` - `BLOCKED`
+
+Do not mark a milestone complete merely because code snippets were
+provided.
+
+# 20. Open architecture decisions
+
+  -----------------------------------------------------------------------
+  Decision                Status                  Evaluation criteria
+  ----------------------- ----------------------- -----------------------
+  API framework           Open                    API needs, async model,
+  (e.g. FastAPI)                                  ecosystem
+
+  Workflow framework      Open                    State semantics,
+  (e.g. LangGraph vs                              durability, debugging,
+  custom engine)                                  portability
+
+  Persistent database     Open                    Transactions, audit,
+                                                  query patterns
+
+  Queue/coordination      Open                    Concurrency,
+                                                  reliability,
+                                                  operational complexity
+
+  Workspace isolation     Open                    Threat model, execution
+                                                  model, cost
+
+  Model providers/routing Open                    Quality, latency, cost,
+                                                  privacy, capabilities
+
+  MCP strategy            Open                    Server trust, tool
+                                                  permissions, audit
+
+  Memory/RAG stack        Open                    Data boundaries,
+                                                  retrieval quality,
+                                                  provenance
+
+  Observability stack     Open                    Tracing, metrics, logs,
+                                                  deployment constraints
+
+  Deployment model        Open                    Local-first, hosted, or
+                                                  hybrid
+
+  UI approach             Open                    CLI/API first, then
+                                                  web/IDE requirements
+  -----------------------------------------------------------------------
+
+Choose technologies based on concrete requirements, not popularity.
+Record decisions when the user confirms them.
+
+# 21. Risks and engineering watchlist
+
+1.  False success: agent says `DONE` without evidence --- add
+    verification gates.
+2.  Prompt injection: repository files/issues/docs/tool output may
+    contain malicious instructions --- treat as untrusted data.
+3.  Privilege escalation: enforce policy at tool boundaries.
+4.  Context leakage: do not share unrelated project memory with every
+    agent.
+5.  Non-idempotent retries: inspect state and use idempotency keys.
+6.  Unbounded cost: add model/tool budgets, token limits, deadlines.
+7.  Concurrency conflicts: isolate workspaces or use an explicit
+    conflict strategy.
+8.  Model drift: evaluate and stage model updates.
+9.  Poor observability: propagate execution IDs and events.
+10. Over-engineering: do not add distributed infrastructure before a
+    real need.
+11. Tight coupling: keep agent/model/tool providers behind contracts.
+12. Cleanup errors: preserve original execution errors if cleanup also
+    fails.
+
+# 22. Immediate next step
+
+Continue Day 2 in the existing repository:
+
+1.  Re-fetch current files from `main`.
+2.  Compare them with the Day 2 target in Section 15.
+3.  Implement incrementally.
+4.  Fix lifecycle cleanup and exception classification carefully.
+5.  Add exact exception and edge-case tests.
+6.  Run `pytest -v`.
+7.  Verify GitHub Actions.
+8.  Push changes.
+9.  Update this document with actual status and commit reference.
+
+Current milestone status: - **Day 1:** User reports implementation and
+GitHub push complete; repository files were inspected. - **Day 1
+tests:** Not independently verified during repository review. - **Day
+2:** Plan/code proposal shared; implementation and push not confirmed. -
+**Production integrations:** Planned, not implemented in the inspected
+Day 1 repository snapshot.
+
+# 23. Instructions for future AI assistants
+
+Use this document as baseline context.
+
+1.  Do not ask the user to repeat decisions already recorded here.
+2.  Distinguish confirmed decisions from proposals and open questions.
+3.  Inspect the latest repository before changing code.
+4.  Do not assume GitHub still matches this document; `main` may have
+    advanced.
+5.  Do not claim implementation, tests, deployment, or integrations
+    exist unless verified.
+6.  Preserve the hybrid architecture: deterministic orchestration plus
+    bounded specialist agents.
+7.  Preserve extensibility for agents, tools, MCP, and model providers.
+8.  Prefer typed contracts, explicit states, least privilege,
+    evidence-based completion, and observability.
+9.  Teach through implementation and explain engineering reasoning.
+10. Update this document whenever a meaningful decision, status, or
+    architecture changes.
+
+## Project north star
+
+Build a reliable, extensible Agentic Software Engineering Factory where
+deterministic control, specialist agent reasoning, secure tool access,
+measurable evaluation, and human governance work together to deliver
+real software engineering outcomes.

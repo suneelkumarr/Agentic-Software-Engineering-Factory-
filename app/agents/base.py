@@ -1,7 +1,10 @@
 from abc import ABC, abstractmethod
-from app.agents.errors import AgentValidationError
 
-from app.agents.errors import InvalidAgentResultError
+from app.agents.errors import (
+    AgentValidationError,
+    InvalidAgentResultError,
+)
+from app.schemas.agent import AgentManifest
 from app.schemas.task import (
     AgentContext,
     AgentResult,
@@ -10,15 +13,39 @@ from app.schemas.task import (
 
 class BaseAgent(ABC):
 
-    def __init__(self, name: str, description: str):
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError("Agent name cannot be empty")
+    def __init__(
+        self,
+        name: str,
+        description: str,
+        version: str = "1.0.0",
+        capabilities: tuple[str, ...] = (),
+        tags: tuple[str, ...] = (),
+        enabled: bool = True,
+    ):
 
-        self.name = name.strip().lower()
-        self.description = description
+        self._manifest = AgentManifest(
+            name=name,
+            description=description,
+            version=version,
+            capabilities=capabilities,
+            tags=tags,
+            enabled=enabled,
+        )
+
+    @property
+    def name(self) -> str:
+        return self._manifest.name
+
+    @property
+    def description(self) -> str:
+        return self._manifest.description
+
+    @property
+    def manifest(self) -> AgentManifest:
+        return self._manifest
 
     def initialize(self, context: AgentContext) -> None:
-        """Prepare resources before execution."""
+        pass
 
     def validate(
         self,
@@ -37,20 +64,16 @@ class BaseAgent(ABC):
         task: TaskRequest,
         context: AgentContext,
     ) -> AgentResult:
-        """Agent-specific execution logic."""
+        raise NotImplementedError
 
     def finalize(self, context: AgentContext) -> None:
-        """Release resources after execution."""
+        pass
 
     def run(
         self,
         task: TaskRequest,
         context: AgentContext,
     ) -> AgentResult:
-        """
-        Standard lifecycle:
-        initialize -> validate -> execute -> finalize
-        """
 
         initialized = False
 
@@ -64,7 +87,7 @@ class BaseAgent(ABC):
 
             if not isinstance(result, AgentResult):
                 raise InvalidAgentResultError(
-                    f"{self.name} returned an invalid result type"
+                    f"{self.name} returned invalid result"
                 )
 
             return result
