@@ -82,6 +82,7 @@ class FakeFactory:
             name: FakeModel(self._player(scripts.get(name, script)))
             for name, script in defaults.items()
         }
+        self.models["developer"].name = "fake-writer"
 
     @staticmethod
     def review(met=True, findings=()):

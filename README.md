@@ -23,12 +23,15 @@ Choose the model for the agents. Without one, developer tasks are `BLOCKED`.
 ```
 export MODEL_PROVIDER=anthropic
 export ANTHROPIC_API_KEY=...   # your own key; never commit it
+export NVIDIA_API_KEY=...      # for the safety check, or see below to turn it off
 ```
 
 `MODEL_NAME` is optional and defaults to `claude-opus-5-6`. The code is checked by
 another model than the one that wrote it, by default `claude-opus-5-5`, or
 `claude-opus-5-6` when that one writes the code. `VERIFICATION_MODEL_NAME` changes
-it. The app reads these from the environment and does not load a `.env` file.
+it, and [Independent models](#independent-models) has the rules.
+`python -m app.main` also reads a `.env` file; `python -m app.live_run` reads only
+the environment.
 
 Build the image that generated tests run in. Without Docker or this image,
 developer tasks are `BLOCKED` before any model call is made.
@@ -62,6 +65,44 @@ python -m pytest -v
 
 The tests of the Docker sandbox are skipped when Docker or the image is missing.
 Set `REQUIRE_DOCKER_SANDBOX=1` to make them fail instead, as CI does.
+
+## Safety check
+
+Before any model is asked for code, NVIDIA's decision model judges whether the task
+is safe to run. The task goes on only after a valid answer that is confident enough.
+An outage, a rejected key, or a missing or malformed answer makes the task `BLOCKED`.
+Blocked tasks are not retried, so submit the task again after an outage.
+
+| Variable | Meaning |
+| --- | --- |
+| `SAFETY_CHECK_ENABLED` | `true` by default. Then the app does not start without `NVIDIA_API_KEY`. `false` turns the check off, which is logged and recorded with each task. |
+| `SAFETY_MIN_PROBABILITY` | How likely to be safe the task must be, from 0.5 to 1. The default is 0.9. |
+
+What NVIDIA charges for this check is not part of the [cost limit](#cost-limit).
+
+## Independent models
+
+A model tends to miss its own mistakes, so code is never accepted when the model that
+wrote it also checked it. `MODEL_INDEPENDENCE` sets how different they must be:
+
+- `model` (default): another model, such as another Claude model.
+- `family`: a model from another maker, such as GPT for code that Claude wrote. A
+  model whose maker is not recognized is refused.
+
+The app does not start with a setup that breaks the rule. The rule is applied again
+to the models that really answered, because a provider can switch to another one. If
+that breaks the rule, or the provider does not say which model answered, the task is
+`BLOCKED`.
+
+To check with another provider, set `VERIFICATION_MODEL_PROVIDER`:
+
+```
+export MODEL_INDEPENDENCE=family
+export VERIFICATION_MODEL_PROVIDER=openai_compatible
+export VERIFICATION_MODEL_NAME=...
+export OPENAI_BASE_URL=...
+export OPENAI_API_KEY=...
+```
 
 ## Cost limit
 

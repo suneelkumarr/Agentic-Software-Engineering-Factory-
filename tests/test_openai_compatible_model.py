@@ -1,5 +1,4 @@
 from decimal import Decimal
-import logging
 
 import pytest
 
@@ -17,8 +16,6 @@ from app.models import (
     ModelUnavailableError,
     OpenAICompatibleModel,
     create_model_from_env,
-    create_safety_evaluator_from_env,
-    create_verification_model_from_env,
 )
 
 
@@ -281,30 +278,3 @@ def test_fallback_uses_conservative_cost_bound_and_per_endpoint_pricing():
     )
     # 1000 * 4/1M + 500 * 8/1M = 0.004 + 0.004 = 0.008
     assert resp.cost_usd == Decimal("0.008000")
-
-
-def test_verification_model_warns_when_sharing_writer_model(caplog):
-    with caplog.at_level(logging.WARNING):
-        model = create_verification_model_from_env(
-            env={
-                "MODEL_PROVIDER": "openai_compatible",
-                "MODEL_NAME": "shared-model",
-                "OPENAI_API_KEY": "test-key",
-            }
-        )
-    assert isinstance(model, OpenAICompatibleModel)
-    assert "shares writer model" in caplog.text
-
-
-def test_create_safety_evaluator_from_env():
-    assert create_safety_evaluator_from_env(env={}) is None
-    evaluator = create_safety_evaluator_from_env(
-        env={"NVIDIA_API_KEY": "nvapi-key"}
-    )
-    assert isinstance(evaluator, NvidiaSystemOneClient)
-    assert (
-        create_safety_evaluator_from_env(
-            env={"NVIDIA_API_KEY": "nvapi-key", "ENABLE_NVIDIA_SYSTEMONE": "false"}
-        )
-        is None
-    )

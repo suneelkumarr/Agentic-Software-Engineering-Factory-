@@ -426,7 +426,7 @@ The agent's own result is only a claim. The execution's status comes from
 the quality gate:
 
 -   `DONE`: the agent's tests passed and so did every independent check.
--   `BLOCKED`: no verification agent, model, workspace, sandbox or valid credentials.
+-   `BLOCKED`: no positive safety verdict, no independent checking model, no verification agent, model, workspace, sandbox or valid credentials.
 -   `FAILED`: a refusal, no passing tests or a closed gate, which is not
     retried, or a temporary provider outage, which is.
 
@@ -536,9 +536,12 @@ Trust hardening (Day 11):
 -   **Four roles, four agents.** Delivery is BLOCKED before any model call
     when one agent would have to fill two roles.
 -   **Another model checks by default.** It is of the same class as the default
-    writer, so that checking is not the weaker half. The record compares the
-    models that really answered, because the provider can switch models after a
-    refusal.
+    writer, so that checking is not the weaker half.
+-   **Independence is enforced, not only recorded.** `MODEL_INDEPENDENCE` is
+    `model` by default, which the user chose, or `family`. A setup that breaks it
+    is refused at startup. Delivery applies it again to the models that really
+    answered, because providers switch models after a refusal or an outage. What
+    cannot be shown to differ counts as the same.
 -   The developer agent is still told the inputs of cases that failed. Without
     them it could not fix much. It never learns the expected results.
 
@@ -562,6 +565,15 @@ Decisions:
     person has to decide about spending more.
 -   The first live run is `python -m app.live_run --yes`. The user starts it, with
     their own key.
+
+## 14.7 Safety check
+
+`SafetyCheck` asks NVIDIA's decision model whether a task is safe before any other
+model call. It fails closed: only a valid probability of at least
+`SAFETY_MIN_PROBABILITY` lets the task run. The service answers with the probability
+in `answers.safe_to_run.noul`, not with true or false. NVIDIA says that the client
+sets the threshold; 0.9 is our choice and has not been tuned on live answers.
+`SAFETY_CHECK_ENABLED` is on by default, and then a missing key stops the startup.
 
 # 15. Agent contract and lifecycle (Day 2)
 

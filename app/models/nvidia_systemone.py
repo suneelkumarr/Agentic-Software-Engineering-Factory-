@@ -1,3 +1,4 @@
+import http.client
 import json
 import os
 from typing import Any, Callable
@@ -7,6 +8,7 @@ import urllib.request
 from app.models.errors import (
     ModelConfigurationError,
     ModelError,
+    ModelOutputError,
     ModelUnavailableError,
 )
 
@@ -55,7 +57,7 @@ class NvidiaSystemOneClient:
         )
         try:
             with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+                raw = resp.read()
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")
             if exc.code in (401, 403, 404):
@@ -69,9 +71,16 @@ class NvidiaSystemOneClient:
             raise ModelError(
                 f"NVIDIA SystemOne request failed ({exc.code}): {detail}"
             ) from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        except (OSError, http.client.HTTPException) as exc:
             raise ModelUnavailableError(
                 f"NVIDIA SystemOne connection failed: {exc}"
+            ) from exc
+
+        try:
+            return json.loads(raw)
+        except (ValueError, RecursionError) as exc:
+            raise ModelOutputError(
+                f"NVIDIA SystemOne returned invalid JSON: {exc}"
             ) from exc
 
     def evaluate(

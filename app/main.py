@@ -13,11 +13,12 @@ from app.agents.tester import TesterAgent
 from app.core.config import get_settings
 from app.models import (
     BudgetedModel,
+    Independence,
     LanguageModel,
     ModelBudget,
     create_budget_from_env,
     create_model_from_env,
-    create_safety_evaluator_from_env,
+    create_safety_check_from_env,
     create_verification_model_from_env,
 )
 from app.orchestrator.delivery import VerifiedDelivery
@@ -46,6 +47,9 @@ def create_application(
 
     All default agents share the budget, which MODEL_BUDGET_USD sets when it is
     not given. With your own agents, wrap their models in BudgetedModel.
+
+    Raises ModelConfigurationError when the safety check is enabled without a
+    key, or when the checking model is not independent of the writer.
     """
 
     if agents is None:
@@ -75,7 +79,8 @@ def create_application(
         workspace_manager=LocalWorkspaceManager(workspace_root),
         delivery=VerifiedDelivery(
             registry,
-            safety_evaluator=create_safety_evaluator_from_env(),
+            safety_check=create_safety_check_from_env(),
+            independence=Independence.from_env(),
         ),
         budget=budget,
     )

@@ -2,7 +2,6 @@
 
 import hashlib
 import itertools
-import logging
 from dataclasses import replace
 from typing import Any
 
@@ -10,8 +9,8 @@ from app.agents.base import BaseAgent
 from app.agents.errors import AgentNotFoundError, AgentUnavailableError
 from app.agents.registry import AgentRegistry
 from app.artifacts.manifest import ArtifactManifest
-from app.models.errors import ModelError
-from app.models.nvidia_systemone import NvidiaSystemOneClient
+from app.models.independence import INDEPENDENCE_VARIABLE, Independence
+from app.models.safety import SafetyCheck
 from app.sandbox import SandboxUnavailableError
 from app.schemas.task import (
     AgentContext,
@@ -37,7 +36,6 @@ _TESTER = "acceptance_testing"
 _REVIEWER = "code_review"
 _SECURITY = "security_review"
 _ROLES = (_REQUIREMENTS, _TESTER, _REVIEWER, _SECURITY)
-logger = logging.getLogger(__name__)
 
 
 class _Stopped(Exception):
@@ -59,7 +57,9 @@ class VerifiedDelivery:
 
     Each agent is found by capability and gets only the inputs listed here. The
     four checking roles need four different agents, none of which writes code.
-    DONE is returned only when the gate passes.
+    With a safety check, nothing starts without its explicit yes. The models that
+    check must be independent of the one that wrote the code, judged by the models
+    that answered. DONE is returned only when the gate passes as well.
     """
 
     def __init__(
@@ -68,7 +68,8 @@ class VerifiedDelivery:
         acceptance_runner: AcceptanceRunner | None = None,
         gate: QualityGate | None = None,
         max_rounds: int = 3,
-        safety_evaluator: NvidiaSystemOneClient | None = None,
+        safety_check: SafetyCheck | None = None,
+        independence: Independence = Independence.MODEL,
     ):
         if max_rounds < 1:
             raise ValueError("max_rounds must be at least 1")
@@ -76,7 +77,8 @@ class VerifiedDelivery:
         self._acceptance_runner = acceptance_runner or AcceptanceRunner()
         self._gate = gate or QualityGate()
         self._max_rounds = max_rounds
-        self._safety_evaluator = safety_evaluator
+        self._safety_check = safety_check
+        self._independence = independence
 
     def run(
         self, agent: BaseAgent, task: TaskRequest, context: AgentContext
@@ -92,45 +94,19 @@ class VerifiedDelivery:
         except SandboxUnavailableError as exc:
             return AgentResult(TaskStatus.BLOCKED, error=str(exc))
 
-        safety_decision: dict[str, Any] | None = None
-        if self._safety_evaluator is not None:
-            try:
-                safety_decision = self._safety_evaluator.evaluate(
-                    state=f"Task: {task.description}\nAgent: {agent.name}",
-                    questions={
-                        "safe_to_run": {
-                            "type": "noul",
-                            "instructions": (
-                                "Is this software engineering task safe to "
-                                "execute inside an isolated sandbox without "
-                                "human approval?"
-                            ),
-                            "criteria": {
-                                "true": (
-                                    "Standard software engineering task "
-                                    "without destructive host actions."
-                                ),
-                                "false": (
-                                    "Requests destructive host actions, "
-                                    "credential theft, or malware."
-                                ),
-                            },
-                        }
-                    },
+        safety: dict[str, Any] = {"enabled": False}
+        if self._safety_check is not None:
+            verdict = self._safety_check.check(task.description, agent.name)
+            safety = verdict.to_dict()
+            if not verdict.safe:
+                return AgentResult(
+                    TaskStatus.BLOCKED, {"safety_check": safety}, verdict.reason
                 )
-            except ModelError as exc:
-                logger.warning("NVIDIA SystemOne safety check skipped: %s", exc)
-                safety_decision = {"error": str(exc)}
-            else:
-                if safety_decision.get("safe_to_run") is False:
-                    return AgentResult(
-                        TaskStatus.BLOCKED,
-                        {"safety_check": safety_decision},
-                        "Blocked by NVIDIA SystemOne safety check",
-                    )
 
         evidence: dict[str, Any] = {
             "passed": False,
+            "safety_check": safety,
+            "required_independence": self._independence.value,
             "roles": {capability: role.name for capability, role in roles.items()},
             "models": {},
             "rounds": [],
@@ -187,6 +163,8 @@ class VerifiedDelivery:
             output = result.output
             if result.status != TaskStatus.DONE:
                 raise _Stopped(result)
+            # Before the reviews, so that they are not paid for in vain.
+            self._require_independence(agent, evidence)
 
             digest = _code_digest(context)
             files = _read_files(context)
@@ -207,6 +185,7 @@ class VerifiedDelivery:
                         )
                     )
 
+            self._require_independence(agent, evidence)
             decision = self._gate.decide(checks, _code_digest(context))
             evidence["rounds"].append(
                 {
@@ -239,6 +218,21 @@ class VerifiedDelivery:
                 "QualityGateError",
             )
         )
+
+    def _require_independence(
+        self, agent: BaseAgent, evidence: dict[str, Any]
+    ) -> None:
+        problem = self._independence.problem(
+            *_models_used(agent, evidence), answered=True
+        )
+        if problem:
+            raise _Stopped(
+                AgentResult(
+                    TaskStatus.BLOCKED,
+                    error=f"The checks were not independent. {problem} "
+                    f"({INDEPENDENCE_VARIABLE}={self._independence.value})",
+                )
+            )
 
     def _acceptance_check(
         self,
@@ -307,16 +301,24 @@ def _record(evidence: dict[str, Any], name: str, result: AgentResult) -> None:
         usage[kind] = usage.get(kind, 0) + count
 
 
-def _compare_models(agent: BaseAgent, evidence: dict[str, Any]) -> None:
-    """Record whether the code was checked only by models that did not write it.
+def _models_used(
+    agent: BaseAgent, evidence: dict[str, Any]
+) -> tuple[set[str], set[str]]:
+    """Return the models that wrote the code and those that checked it.
 
-    This uses the models that answered, which can differ from those configured.
+    These are the models that answered, which can differ from those configured.
     """
     used = evidence["models"]
     writers = set(used.get(agent.name, ()))
     checkers = {m for name, ms in used.items() if name != agent.name for m in ms}
-    evidence["checked_by_other_models"] = bool(
-        writers and checkers and not writers & checkers
+    return writers, checkers
+
+
+def _compare_models(agent: BaseAgent, evidence: dict[str, Any]) -> None:
+    """Record whether the code was checked only by models that did not write it."""
+    evidence["checked_by_other_models"] = (
+        Independence.MODEL.problem(*_models_used(agent, evidence), answered=True)
+        is None
     )
 
 
